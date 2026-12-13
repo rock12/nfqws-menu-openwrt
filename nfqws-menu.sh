@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.2-openwrt
+# Версия: 1.0.3-openwrt
 
-SCRIPT_VERSION="1.0.2-openwrt"
+SCRIPT_VERSION="1.0.3-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2967,10 +2967,9 @@ show_installed() {
 }
 
 draw_menu() {
-  clear 2>/dev/null || true
+  [ -t 1 ] && printf '\033[2J\033[3J\033[H'
   printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
-  printf '%s\n' "${BOLD}  NFQWS-MENU (OpenWrt)  v${SCRIPT_VERSION}${NC}"
-  printf '%s\n' "  ${DIM}${OWRT_RELEASE} | ${OWRT_MODEL} | ARCH: ${ARCH:-?} (${PKG_MGR:-?})${NC}"
+  printf '%s\n' "${BOLD}  NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}${NC}  ${DIM}| ${OWRT_MODEL} | ${ARCH:-?} (${PKG_MGR:-?})${NC}"
   printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
 
   if (pkg_is_installed "nfqws-keenetic" || pkg_is_installed "nfqws2-keenetic") && ! check_nfqueue_kmods; then
@@ -2983,10 +2982,8 @@ draw_menu() {
   fi
 
   show_installed
-  echo
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_COMP}${NC}"
   printf "      1.  %s\n" "$LBL_M1"
-  echo
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_STRAT}${NC}"
   printf "      2.  %s\n" "$LBL_M2"
   printf "      3.  %s\n" "$LBL_M3"
@@ -2996,18 +2993,13 @@ draw_menu() {
   printf "      7.  %s\n" "$LBL_M7"
   printf "      10. %s\n" "$LBL_M10"
   printf "      13. %s\n" "$LBL_M13"
-  echo
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
   printf "      8.  %s\n" "$LBL_M8"
   printf "      9.  %s\n" "$LBL_M9"
   printf "      11. %s\n" "$LBL_M11"
   printf "      12. %s\n" "$LBL_M12"
-  echo
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
-  printf "      88. %s\n" "$LBL_M88"
-  printf "      99. %s\n" "$LBL_M99"
-  printf "      00. %s\n" "$LBL_M00"
-  echo
+  printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
 
 # ---------------------------------------------------------------------------
