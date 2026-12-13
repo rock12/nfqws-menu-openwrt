@@ -84,3 +84,21 @@ menu help         # справка по всем командам
 | Службы | `/opt/etc/init.d/S51nfqws*` | `/etc/init.d/nfqws-keenetic`, `nfqws2-keenetic` |
 | Hosts | `ndmc -c ip host` | `/etc/hosts` (по секциям) + `dnsmasq reload` |
 | WARP (warpscout) | `ndmc` / `awg-manager` | OpenWrt UCI (`wireguard` / `amneziawg` + `firewall`) |
+
+---
+
+## Авторы используемых проектов
+
+- **rndnaame** — [nfqws-menu](https://github.com/rndnaame/nfqws-menu) (оригинальное меню, база стратегий, списков, `blobs` и `hosts`)
+- **nfqws** — [nfqws-keenetic](https://github.com/nfqws/nfqws-keenetic), [nfqws2-keenetic](https://github.com/nfqws/nfqws2-keenetic), [nfqws-keenetic-web](https://github.com/nfqws/nfqws-keenetic-web) (пакеты `nfqws`/`nfqws2` и веб-панель для OpenWrt)
+- **bol-van** — [zapret](https://github.com/bol-van/zapret) (движок `nfqws` / `nfqws2`)
+- **Flowseal** — [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) (стратегии и `ipset-service.txt`)
+- **StressOzz** — [Zapret-Manager](https://github.com/StressOzz/Zapret-Manager) (логика меню `TG WS Proxy` и FIX для Flow Offloading в `firewall4`)
+- **vernette** — [warpscout](https://github.com/vernette/warpscout) (сканер эндпоинтов и параметров AmneziaWG для Cloudflare WARP)
+- **Runnin4ik** — [dpi-detector](https://github.com/Runnin4ik/dpi-detector) (диагностика DPI)
+- **Slava-Shchipunov** — [awg-openwrt](https://github.com/Slava-Shchipunov/awg-openwrt) (установка AmneziaWG на OpenWrt)
+- **TG WS Proxy:**
+  - **xyzmean** — `sTGWS` (`gitlab.com/xyzmean/brb`)
+  - **d0mhate** — [-tg-ws-proxy-Manager-go](https://github.com/d0mhate/-tg-ws-proxy-Manager-go) (`SOCKS5 Go`)
+  - **valnesfjord** — [tg-ws-proxy-rs](https://github.com/valnesfjord/tg-ws-proxy-rs) (`Rust`)
+  - **spatiumstas** — [tg-ws-proxy-go](https://github.com/spatiumstas/tg-ws-proxy-go) (`MTProto`)
