@@ -1,0 +1,2979 @@
+#!/bin/sh
+# nfqws-menu.sh — интерактивное меню установки и управления
+# nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
+# Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
+# Версия: 1.0.1-openwrt
+
+SCRIPT_VERSION="1.0.1-openwrt"
+REPO="rndnaame/nfqws-menu"
+BRANCH="main"
+RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
+API_BASE="https://api.github.com/repos/${REPO}"
+SELF_UPDATE_URL="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh"
+
+# Пути OpenWrt
+MENU_DIR="/etc/nfqws-menu"
+CACHE_DIR="${MENU_DIR}/cache"
+STRAT_CACHE_DIR="${MENU_DIR}/strategies"
+TMPDIR="/tmp/nfqws-menu-$$"
+BIN_LINK="/usr/bin/menu"
+
+# Таймауты HTTP
+CURL_CONNECT_TIMEOUT=6
+CURL_MAX_TIME=25
+WGET_TIMEOUT=20
+
+# Интерфейсы-туннели для fallback скачивания (если GitHub заблокирован)
+FALLBACK_IFACES="awg0 wg0 warp0 tun0 nwg0"
+
+# Локализация
+LANG_FILE="${MENU_DIR}/lang"
+UI_LANG=""
+
+# ANSI цвета (совместимо с ash / BusyBox)
+if [ -t 1 ]; then
+  RED=$(printf '\033[0;31m')
+  GREEN=$(printf '\033[0;32m')
+  YELLOW=$(printf '\033[1;33m')
+  CYAN=$(printf '\033[0;36m')
+  BLUE=$(printf '\033[0;34m')
+  MAGENTA=$(printf '\033[0;35m')
+  BOLD=$(printf '\033[1m')
+  DIM=$(printf '\033[2m')
+  NC=$(printf '\033[0m')
+else
+  RED=""; GREEN=""; YELLOW=""; CYAN=""; BLUE=""; MAGENTA=""; BOLD=""; DIM=""; NC=""
+fi
+
+# ---------------------------------------------------------------------------
+# Очистка временных файлов
+# ---------------------------------------------------------------------------
+_cleanup_tmpdir() {
+  rm -rf "$TMPDIR" 2>/dev/null || true
+}
+_cleanup_stale_tmp() {
+  local d pid
+  for d in /tmp/nfqws-menu-*; do
+    [ -d "$d" ] || continue
+    [ "$d" = "$TMPDIR" ] && continue
+    pid=${d##*-}
+    case "$pid" in
+      ''|*[!0-9]*) rm -rf "$d" 2>/dev/null || true; continue ;;
+    esac
+    kill -0 "$pid" 2>/dev/null || rm -rf "$d" 2>/dev/null || true
+  done
+}
+trap '_cleanup_tmpdir' EXIT INT TERM HUP
+_cleanup_stale_tmp
+mkdir -p "$TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# Логирование и ввод
+# ---------------------------------------------------------------------------
+info()  { printf '%s\n' "${GREEN}[+]${NC} $*"; }
+warn()  { printf '%s\n' "${YELLOW}[!]${NC} $*"; }
+error() { printf '%s\n' "${RED}[x]${NC} $*"; }
+ask()   { printf '%s' "${CYAN}[?]${NC} $*"; }
+
+drain_stdin() {
+  while read -r -t 0 _ 2>/dev/null; do
+    read -r _ 2>/dev/null || break
+  done 2>/dev/null || true
+}
+
+read_menu() {
+  local prompt="$1"
+  printf '%s' "$prompt"
+  read -r CHOICE || return 1
+  CHOICE=$(printf '%s' "$CHOICE" | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  return 0
+}
+
+confirm_yes() {
+  local q="$1" ans
+  ask "$q [${GREEN}Y${NC}/${RED}n${NC}]: "
+  read -r ans || ans=""
+  ans=$(printf '%s' "$ans" | tr -d '\r')
+  case "$ans" in
+    n|N|н|Н|no|нет) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
+confirm_no() {
+  local q="$1" ans
+  ask "$q [${RED}y${NC}/${GREEN}N${NC}]: "
+  read -r ans || ans=""
+  ans=$(printf '%s' "$ans" | tr -d '\r')
+  case "$ans" in
+    y|Y|д|Д|yes|да) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+pause() {
+  echo
+  printf '%s' "${DIM}${LBL_PRESS_ENTER}${NC}"
+  read -r _ 2>/dev/null || true
+}
+
+# ---------------------------------------------------------------------------
+# Язык интерфейса (RU / EN)
+# ---------------------------------------------------------------------------
+ui_detect_default_lang() {
+  if [ -f "$LANG_FILE" ]; then
+    UI_LANG=$(tr -d ' \t\r\n' < "$LANG_FILE" 2>/dev/null)
+  fi
+  case "$UI_LANG" in
+    ru|en) ;;
+    *) UI_LANG="ru" ;;
+  esac
+}
+
+ui_apply_lang() {
+  if [ "$UI_LANG" = "en" ]; then
+    LBL_SEC_COMP="COMPONENTS"
+    LBL_M1="Install NFQWS / NFQWS2"
+    LBL_SEC_STRAT="STRATEGIES / LISTS"
+    LBL_M2="Select Strategy"
+    LBL_M3="Update IPSet List"
+    LBL_M4="Download rkn.list (125k+ domains)"
+    LBL_M5="DoT/DoH Bypass in NFQWS"
+    LBL_M6="Change active fake:blob"
+    LBL_M7="Update hosts (/etc/hosts)"
+    LBL_M10="Game Filter (gaming ports 1024-65535)"
+    LBL_M13="Diagnostics & strategy auto-benchmark"
+    LBL_SEC_UTILS="UTILITIES"
+    LBL_M8="warpscout (WARP endpoints / WG / AWG)"
+    LBL_M9="TG WS Proxy (sTGWS / SOCKS5 / Rust / MTProto)"
+    LBL_M11="dpi-detector (DPI check)"
+    LBL_M12="AmneziaWG (install kmod / tools / LuCI)"
+    LBL_SEC_SVC="SERVICE"
+    LBL_M88="Uninstall packages"
+    LBL_M99="Update script"
+    LBL_M00="Exit"
+    LBL_PROMPT="Your choice [00]: "
+    LBL_PRESS_ENTER="Press Enter to continue..."
+    LBL_BACK="Back"
+    LBL_INSTALLED="Installed components"
+    LBL_NONE="none"
+    LBL_RUNNING="running"
+    LBL_STOPPED="stopped"
+  else
+    LBL_SEC_COMP="КОМПОНЕНТЫ"
+    LBL_M1="Установка NFQWS / NFQWS2"
+    LBL_SEC_STRAT="СТРАТЕГИИ / СПИСКИ"
+    LBL_M2="Выбор стратегии"
+    LBL_M3="Обновить IPSet List"
+    LBL_M4="Загрузить rkn.list (125k+ доменов)"
+    LBL_M5="Обход блокировки DoT/DoH"
+    LBL_M6="Смена активных fake:blob"
+    LBL_M7="Обновление hosts (/etc/hosts)"
+    LBL_M10="Игровая стратегия (Game Filter 1024-65535)"
+    LBL_M13="Проверка и автоподбор стратегии"
+    LBL_SEC_UTILS="УТИЛИТЫ"
+    LBL_M8="warpscout (WARP эндпоинты / WG / AWG)"
+    LBL_M9="TG WS Proxy (sTGWS / SOCKS5 / Rust / MTProto)"
+    LBL_M11="dpi-detector (проверка DPI)"
+    LBL_M12="AmneziaWG (установка kmod / tools / LuCI)"
+    LBL_SEC_SVC="СЕРВИС"
+    LBL_M88="Удаление пакетов"
+    LBL_M99="Обновить скрипт"
+    LBL_M00="Выход"
+    LBL_PROMPT="Ваш выбор [00]: "
+    LBL_PRESS_ENTER="Нажмите Enter для продолжения..."
+    LBL_BACK="Назад"
+    LBL_INSTALLED="Установленные компоненты"
+    LBL_NONE="не установлены"
+    LBL_RUNNING="запущен"
+    LBL_STOPPED="остановлен"
+  fi
+}
+
+menu_change_language() {
+  if [ "$UI_LANG" = "ru" ]; then
+    UI_LANG="en"
+  else
+    UI_LANG="ru"
+  fi
+  printf '%s\n' "$UI_LANG" > "$LANG_FILE"
+  ui_apply_lang
+}
+
+ui_detect_default_lang
+ui_apply_lang
+
+# ---------------------------------------------------------------------------
+# Пакетный менеджер OpenWrt: opkg (<=24.10) или apk (>=25.xx / Snapshot)
+# ---------------------------------------------------------------------------
+PKG_MGR=""
+detect_pkg_mgr() {
+  if command -v apk >/dev/null 2>&1 && [ ! -x /bin/opkg ]; then
+    PKG_MGR="apk"
+  elif command -v opkg >/dev/null 2>&1; then
+    PKG_MGR="opkg"
+  elif command -v apk >/dev/null 2>&1; then
+    PKG_MGR="apk"
+  else
+    PKG_MGR=""
+  fi
+}
+detect_pkg_mgr
+
+opkg_kill_others() {
+  [ "$PKG_MGR" = "opkg" ] || return 0
+  local pids p
+  pids=$(pgrep -x opkg 2>/dev/null || true)
+  if [ -n "$pids" ]; then
+    warn "Останавливаем сторонний процесс opkg: $pids"
+    for p in $pids; do
+      kill "$p" 2>/dev/null || true
+    done
+    sleep 1
+  fi
+  rm -f /var/lock/opkg.lock /tmp/opkg.lock 2>/dev/null || true
+}
+
+pkg_is_installed() {
+  local pkg="$1"
+  case "$PKG_MGR" in
+    opkg)
+      awk -v p="$pkg" '
+        /^Package:/ { found = ($2 == p) }
+        found && /^Status:.*installed/ { ok = 1; exit }
+        /^$/ { found = 0 }
+        END { exit(ok ? 0 : 1) }
+      ' /usr/lib/opkg/status 2>/dev/null
+      ;;
+    apk)
+      apk info -e "$pkg" >/dev/null 2>&1
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+pkg_version() {
+  local pkg="$1"
+  case "$PKG_MGR" in
+    opkg)
+      awk -v p="$pkg" '
+        /^Package:/ { found = ($2 == p); ver = "" }
+        found && /^Version:/ { ver = $2 }
+        found && /^Status:.*installed/ { if (ver != "") { print ver; exit } }
+        /^$/ { found = 0 }
+      ' /usr/lib/opkg/status 2>/dev/null
+      ;;
+    apk)
+      apk info -v "$pkg" 2>/dev/null | head -1 | sed "s|^${pkg}-||"
+      ;;
+  esac
+}
+
+pkg_update() {
+  case "$PKG_MGR" in
+    opkg)
+      opkg_kill_others
+      opkg update
+      ;;
+    apk)
+      apk update
+      ;;
+    *)
+      error "Пакетный менеджер (opkg/apk) не найден."
+      return 1
+      ;;
+  esac
+}
+
+pkg_install() {
+  case "$PKG_MGR" in
+    opkg)
+      opkg_kill_others
+      opkg install "$@"
+      ;;
+    apk)
+      apk --update-cache add "$@"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+pkg_remove() {
+  case "$PKG_MGR" in
+    opkg)
+      opkg_kill_others
+      opkg remove "$@"
+      ;;
+    apk)
+      apk del "$@"
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Архитектура и информация об OpenWrt
+# ---------------------------------------------------------------------------
+ARCH=""
+ARCH_RAW=""
+ARCH_SOURCE=""
+OWRT_MODEL=""
+OWRT_RELEASE=""
+
+_arch_normalize() {
+  case "$1" in
+    aarch64*|arm64*)               echo "aarch64" ;;
+    armv7*|arm_cortex*|arm_mpcore*) echo "armv7" ;;
+    mips64el*)                     echo "mips64el" ;;
+    mips64*)                       echo "mips64" ;;
+    mipsel*|mipselsf*)             echo "mipsel" ;;
+    mips*|mipssf*)                 echo "mips" ;;
+    x86_64*|amd64*|x64*)           echo "x86_64" ;;
+    i[3-6]86*|x86*)                echo "x86" ;;
+    *)                             echo "" ;;
+  esac
+}
+
+_arch_pick_best() {
+  awk '
+    $1 == "arch" && $2 != "" && $2 != "all" && $2 != "noarch" {
+      p = $3 + 0
+      n = $2
+      score = p * 10
+      if (score > best) { best = score; name = n }
+    }
+    END { if (name != "") print name }
+  '
+}
+
+detect_arch() {
+  ARCH=""
+  ARCH_RAW=""
+  ARCH_SOURCE=""
+
+  if [ "$PKG_MGR" = "opkg" ]; then
+    ARCH_RAW=$(opkg print-architecture 2>/dev/null | _arch_pick_best)
+    ARCH=$(_arch_normalize "$ARCH_RAW")
+    [ -n "$ARCH" ] && ARCH_SOURCE="opkg"
+  elif [ "$PKG_MGR" = "apk" ]; then
+    ARCH_RAW=$(apk --print-arch 2>/dev/null | head -1 | tr -d ' \t\r\n')
+    ARCH=$(_arch_normalize "$ARCH_RAW")
+    [ -n "$ARCH" ] && ARCH_SOURCE="apk"
+  fi
+
+  if [ -z "$ARCH" ] && [ -f /etc/openwrt_release ]; then
+    ARCH_RAW=$(sed -n "s/^DISTRIB_ARCH=['\"]\([^'\"]*\)['\"].*/\1/p" /etc/openwrt_release 2>/dev/null | head -1)
+    ARCH=$(_arch_normalize "$ARCH_RAW")
+    [ -n "$ARCH" ] && ARCH_SOURCE="release"
+  fi
+
+  if [ -z "$ARCH" ]; then
+    ARCH_RAW=$(uname -m 2>/dev/null || echo "")
+    ARCH=$(_arch_normalize "$ARCH_RAW")
+    [ -n "$ARCH" ] && ARCH_SOURCE="uname"
+  fi
+}
+
+detect_openwrt_info() {
+  if [ -f /tmp/sysinfo/model ]; then
+    OWRT_MODEL=$(tr -d '\r\n' < /tmp/sysinfo/model 2>/dev/null)
+  elif [ -f /proc/device-tree/model ]; then
+    OWRT_MODEL=$(tr -d '\0\r\n' < /proc/device-tree/model 2>/dev/null)
+  fi
+  [ -z "$OWRT_MODEL" ] && OWRT_MODEL="OpenWrt Router"
+
+  if [ -f /etc/openwrt_release ]; then
+    OWRT_RELEASE=$(sed -n "s/^DISTRIB_DESCRIPTION=['\"]\([^'\"]*\)['\"].*/\1/p" /etc/openwrt_release 2>/dev/null | head -1)
+    [ -z "$OWRT_RELEASE" ] && OWRT_RELEASE=$(sed -n "s/^DISTRIB_RELEASE=['\"]\([^'\"]*\)['\"].*/\1/p" /etc/openwrt_release 2>/dev/null | head -1)
+  fi
+  [ -z "$OWRT_RELEASE" ] && OWRT_RELEASE="OpenWrt"
+}
+
+check_nfqueue_kmods() {
+  # Проверяем наличие модулей nfnetlink_queue / nft_queue
+  if lsmod 2>/dev/null | grep -qE '^(nfnetlink_queue|nft_queue|xt_NFQUEUE)\b'; then
+    return 0
+  fi
+  if [ -n "$(find /lib/modules -name '*nfnetlink_queue*' -o -name '*nft_queue*' 2>/dev/null | head -1)" ]; then
+    return 0
+  fi
+  pkg_is_installed "kmod-nfnetlink-queue" && return 0
+  pkg_is_installed "kmod-nft-queue" && return 0
+  return 1
+}
+
+overlay_free_kb() {
+  local avail=""
+  avail=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')
+  [ -z "$avail" ] && avail=$(df -k / 2>/dev/null | awk 'NR==2 {print $4}')
+  echo "${avail:-0}"
+}
+
+check_free_space_kb() {
+  local req_kb="$1" avail_kb
+  avail_kb=$(overlay_free_kb)
+  case "$avail_kb" in ''|*[!0-9]*) return 0 ;; esac
+  if [ "$avail_kb" -lt "$req_kb" ]; then
+    warn "Мало свободного места в /overlay: $((avail_kb / 1024)) МБ (рекомендуется >= $((req_kb / 1024)) МБ)."
+    confirm_no "Всё равно продолжить?" || return 1
+  fi
+  return 0
+}
+
+detect_arch
+detect_openwrt_info
+
+# ---------------------------------------------------------------------------
+# HTTP клиент + зеркала GitHub
+# ---------------------------------------------------------------------------
+github_alt_urls() {
+  local url="$1" rest path user repo branch rel
+  case "$url" in
+    https://raw.githubusercontent.com/*)
+      rest="${url#https://raw.githubusercontent.com/}"
+      user="${rest%%/*}"; rest="${rest#*/}"
+      repo="${rest%%/*}"; rest="${rest#*/}"
+      branch="${rest%%/*}"; rel="${rest#*/}"
+      printf '%s\n' \
+        "$url" \
+        "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+        "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+        "https://ghproxy.net/${url}"
+      ;;
+    https://github.com/*/releases/download/*)
+      printf '%s\n' \
+        "$url" \
+        "https://ghproxy.net/${url}" \
+        "https://mirror.ghproxy.com/${url}"
+      ;;
+    *)
+      printf '%s\n' "$url"
+      ;;
+  esac
+}
+
+list_up_fallback_ifaces() {
+  local ifc
+  for ifc in $FALLBACK_IFACES; do
+    ip link show "$ifc" 2>/dev/null | grep -q "UP" && printf '%s\n' "$ifc"
+  done
+}
+
+_http_get_stdout() {
+  local url="$1" iface="${2:-}"
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "$iface" ]; then
+      curl -fsSL --interface "$iface" --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" "$url" 2>/dev/null
+    else
+      curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" "$url" 2>/dev/null
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    [ -n "$iface" ] && return 1
+    wget -qO- -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+  elif command -v uclient-fetch >/dev/null 2>&1; then
+    [ -n "$iface" ] && return 1
+    uclient-fetch -qO- -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+  else
+    return 127
+  fi
+}
+
+_http_get_file() {
+  local url="$1" out="$2" iface="${3:-}"
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "$iface" ]; then
+      curl -fsSL --interface "$iface" --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" -o "$out" "$url" 2>/dev/null
+    else
+      curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" -o "$out" "$url" 2>/dev/null
+    fi
+  elif command -v wget >/dev/null 2>&1; then
+    [ -n "$iface" ] && return 1
+    wget -qO "$out" -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+  elif command -v uclient-fetch >/dev/null 2>&1; then
+    [ -n "$iface" ] && return 1
+    uclient-fetch -qO "$out" -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+  else
+    return 127
+  fi
+}
+
+fetch_url() {
+  local url="$1" u out="" ifc
+  for u in $(github_alt_urls "$url"); do
+    out=$(_http_get_stdout "$u") && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+  done
+  for ifc in $(list_up_fallback_ifaces); do
+    for u in $(github_alt_urls "$url"); do
+      out=$(_http_get_stdout "$u" "$ifc") && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+    done
+  done
+  return 1
+}
+
+download_file() {
+  local url="$1" out="$2" u tmp ifc
+  tmp="${out}.tmp.$$"
+  mkdir -p "$(dirname "$out")" 2>/dev/null || true
+  for u in $(github_alt_urls "$url"); do
+    if _http_get_file "$u" "$tmp" && [ -s "$tmp" ]; then
+      mv -f "$tmp" "$out"
+      return 0
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+  done
+  for ifc in $(list_up_fallback_ifaces); do
+    for u in $(github_alt_urls "$url"); do
+      if _http_get_file "$u" "$tmp" "$ifc" && [ -s "$tmp" ]; then
+        mv -f "$tmp" "$out"
+        return 0
+      fi
+      rm -f "$tmp" 2>/dev/null || true
+    done
+  done
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# SHA256
+# ---------------------------------------------------------------------------
+file_sha256() {
+  local f="$1"
+  [ -f "$f" ] || return 1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$f" 2>/dev/null | awk '{print $1}'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl dgst -sha256 "$f" 2>/dev/null | awk '{print $NF}'
+  else
+    return 1
+  fi
+}
+
+BLOBS_SUMS_CACHE="${CACHE_DIR}/blobs_SHA256SUMS"
+ensure_blobs_sha256sums() {
+  local now mtime age=99999
+  if [ -f "$BLOBS_SUMS_CACHE" ] && [ -s "$BLOBS_SUMS_CACHE" ]; then
+    now=$(date +%s 2>/dev/null || echo 0)
+    mtime=$(date -r "$BLOBS_SUMS_CACHE" +%s 2>/dev/null || echo 0)
+    age=$((now - mtime))
+    [ "$age" -lt 3600 ] && return 0
+  fi
+  download_file "${RAW_BASE}/strategies/blobs/SHA256SUMS" "$BLOBS_SUMS_CACHE"
+}
+
+blob_expected_sha256() {
+  local name="$1"
+  [ -f "$BLOBS_SUMS_CACHE" ] || return 1
+  awk -v n="$name" '
+    {
+      f = $2
+      sub(/^.*\//, "", f)
+      if (f == n) { print $1; exit }
+    }
+  ' "$BLOBS_SUMS_CACHE"
+}
+
+# ---------------------------------------------------------------------------
+# Определение установленного nfqws / nfqws2 и путей OpenWrt
+# ---------------------------------------------------------------------------
+HAS_NFQWS1=0
+HAS_NFQWS2=0
+NFQWS_VER=""
+
+refresh_nfqws_flags() {
+  HAS_NFQWS1=0
+  HAS_NFQWS2=0
+  pkg_is_installed "nfqws-keenetic" && HAS_NFQWS1=1
+  pkg_is_installed "nfqws2-keenetic" && HAS_NFQWS2=1
+}
+
+nfqws_conf_path() {
+  case "$1" in
+    1) echo "/etc/nfqws/nfqws.conf" ;;
+    2) echo "/etc/nfqws2/nfqws2.conf" ;;
+  esac
+}
+
+nfqws_init_path() {
+  case "$1" in
+    1) echo "/etc/init.d/nfqws-keenetic" ;;
+    2) echo "/etc/init.d/nfqws2-keenetic" ;;
+  esac
+}
+
+nfqws_lists_dir() {
+  case "$1" in
+    1) echo "/etc/nfqws" ;;
+    2) echo "/etc/nfqws2/lists" ;;
+  esac
+}
+
+nfqws_blobs_dir() {
+  case "$1" in
+    1) echo "/etc/nfqws" ;;
+    2) echo "/etc/nfqws2/blobs" ;;
+  esac
+}
+
+service_restart() {
+  local init_script="$1"
+  if [ -x "$init_script" ]; then
+    "$init_script" restart >/dev/null 2>&1 || "$init_script" start >/dev/null 2>&1 || true
+  fi
+}
+
+nfqws_service_running() {
+  case "$1" in
+    1) pidof nfqws >/dev/null 2>&1 ;;
+    2) pidof nfqws2 >/dev/null 2>&1 ;;
+  esac
+}
+
+pick_nfqws_ver() {
+  refresh_nfqws_flags
+  if [ "$HAS_NFQWS1" -eq 0 ] && [ "$HAS_NFQWS2" -eq 0 ]; then
+    warn "Ни nfqws-keenetic, ни nfqws2-keenetic не установлены."
+    if confirm_yes "Перейти к установке NFQWS / NFQWS2?"; then
+      menu_install_nfqws
+      refresh_nfqws_flags
+    fi
+  fi
+  if [ "$HAS_NFQWS1" -eq 0 ] && [ "$HAS_NFQWS2" -eq 0 ]; then
+    return 1
+  elif [ "$HAS_NFQWS1" -eq 1 ] && [ "$HAS_NFQWS2" -eq 1 ]; then
+    echo "  1) nfqws-keenetic  (v1)"
+    echo "  2) nfqws2-keenetic (v2)"
+    read_menu "Выберите версию [2]: " || return 1
+    case "${CHOICE:-2}" in
+      1) NFQWS_VER=1 ;;
+      *) NFQWS_VER=2 ;;
+    esac
+  elif [ "$HAS_NFQWS1" -eq 1 ]; then
+    NFQWS_VER=1
+  else
+    NFQWS_VER=2
+  fi
+  return 0
+}
+
+backup_file() {
+  local f="$1" b
+  [ -f "$f" ] || return 0
+  b="${f}.bak.$(date +%Y%m%d%H%M%S)"
+  cp -f "$f" "$b" && info "Бэкап: $b"
+}
+
+# ---------------------------------------------------------------------------
+# 1. Установка NFQWS / NFQWS2 / Web на OpenWrt (opkg и apk)
+# ---------------------------------------------------------------------------
+install_deps() {
+  info "Установка зависимостей (ca-certificates, wget-ssl, curl)..."
+  pkg_update || true
+  if [ "$PKG_MGR" = "opkg" ]; then
+    pkg_remove wget-nossl 2>/dev/null || true
+    pkg_install ca-certificates wget-ssl curl 2>/dev/null || true
+  elif [ "$PKG_MGR" = "apk" ]; then
+    pkg_remove wget-nossl 2>/dev/null || true
+    pkg_install ca-certificates wget-ssl curl 2>/dev/null || true
+  fi
+}
+
+setup_nfqws_openwrt_repo() {
+  local pkg="$1"
+  local base_url="https://nfqws.github.io/${pkg}/openwrt"
+
+  if [ "$PKG_MGR" = "opkg" ]; then
+    local pub_tmp="${TMPDIR}/${pkg}.pub"
+    info "Добавление ключа и репозитория opkg для ${pkg}..."
+    if ! download_file "${base_url}/${pkg}.pub" "$pub_tmp"; then
+      error "Не удалось скачать ключ ${base_url}/${pkg}.pub"
+      return 1
+    fi
+    if command -v opkg-key >/dev/null 2>&1; then
+      opkg-key add "$pub_tmp" || { error "Ошибка opkg-key add"; return 1; }
+    else
+      warn "opkg-key не найден — пробуем скопировать ключ в /etc/opkg/keys/"
+      mkdir -p /etc/opkg/keys
+      cp -f "$pub_tmp" "/etc/opkg/keys/${pkg}.pub"
+    fi
+    mkdir -p /etc/opkg
+    echo "src/gz ${pkg} ${base_url}" > "/etc/opkg/${pkg}.conf"
+    pkg_update || return 1
+  elif [ "$PKG_MGR" = "apk" ]; then
+    info "Добавление ключа и репозитория apk для ${pkg}..."
+    mkdir -p /etc/apk/keys /etc/apk/repositories.d
+    if ! download_file "${base_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
+      error "Не удалось скачать ключ ${base_url}/${pkg}.pem"
+      return 1
+    fi
+    echo "${base_url}/packages.adb" > "/etc/apk/repositories.d/${pkg}.list"
+    pkg_update || return 1
+  else
+    error "Неподдерживаемый пакетный менеджер: $PKG_MGR"
+    return 1
+  fi
+}
+
+ask_web_install() {
+  echo
+  if confirm_no "Установить веб-интерфейс nfqws-keenetic-web (порт 90)?"; then
+    install_web
+  fi
+}
+
+install_nfqws1() {
+  check_free_space_kb 2048 || return 1
+  info "Установка nfqws-keenetic (v1) для OpenWrt..."
+  if pkg_is_installed "nfqws2-keenetic"; then
+    warn "Обнаружен nfqws2-keenetic. Пакеты конфликтуют."
+    if confirm_no "Удалить nfqws2-keenetic (и веб-интерфейс) перед установкой nfqws-keenetic?"; then
+      service_restart "/etc/init.d/nfqws2-keenetic" >/dev/null 2>&1 || true
+      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
+      pkg_remove nfqws-keenetic-web nfqws2-keenetic 2>/dev/null || true
+    else
+      warn "Установка отменена."
+      return 1
+    fi
+  fi
+  install_deps
+  setup_nfqws_openwrt_repo "nfqws-keenetic" || return 1
+  if pkg_install nfqws-keenetic; then
+    if pkg_is_installed "nfqws-keenetic"; then
+      /etc/init.d/nfqws-keenetic enable 2>/dev/null || true
+      /etc/init.d/nfqws-keenetic restart 2>/dev/null || true
+      info "nfqws-keenetic установлен и запущен."
+      ask_web_install
+    else
+      error "Пакет nfqws-keenetic не найден после установки."
+      return 1
+    fi
+  else
+    error "Ошибка установки nfqws-keenetic."
+    return 1
+  fi
+}
+
+install_nfqws2() {
+  check_free_space_kb 3072 || return 1
+  info "Установка nfqws2-keenetic (v2) для OpenWrt..."
+  if pkg_is_installed "nfqws-keenetic"; then
+    warn "Обнаружен nfqws-keenetic. Пакеты конфликтуют."
+    if confirm_no "Удалить nfqws-keenetic (и веб-интерфейс) перед установкой nfqws2-keenetic?"; then
+      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
+      pkg_remove nfqws-keenetic-web nfqws-keenetic 2>/dev/null || true
+    else
+      warn "Установка отменена."
+      return 1
+    fi
+  fi
+  install_deps
+  setup_nfqws_openwrt_repo "nfqws2-keenetic" || return 1
+  if pkg_install nfqws2-keenetic; then
+    if pkg_is_installed "nfqws2-keenetic"; then
+      /etc/init.d/nfqws2-keenetic enable 2>/dev/null || true
+      /etc/init.d/nfqws2-keenetic restart 2>/dev/null || true
+      info "nfqws2-keenetic установлен и запущен."
+      ask_web_install
+    else
+      error "Пакет nfqws2-keenetic не найден после установки."
+      return 1
+    fi
+  else
+    error "Ошибка установки nfqws2-keenetic."
+    return 1
+  fi
+}
+
+install_web() {
+  check_free_space_kb 4096 || return 1
+  info "Установка nfqws-keenetic-web для OpenWrt..."
+  install_deps
+  setup_nfqws_openwrt_repo "nfqws-keenetic-web" || return 1
+  if pkg_install nfqws-keenetic-web; then
+    /etc/init.d/nfqws-keenetic-web enable 2>/dev/null || true
+    /etc/init.d/nfqws-keenetic-web restart 2>/dev/null || true
+    local lan_ip
+    lan_ip=$(uci get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
+    [ -z "$lan_ip" ] && lan_ip="<IP-роутера>"
+    info "Веб-интерфейс установлен: http://${lan_ip}:90"
+  else
+    error "Ошибка установки nfqws-keenetic-web."
+    return 1
+  fi
+}
+
+menu_install_nfqws() {
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M1} (OpenWrt / ${PKG_MGR}) ──${NC}"
+    echo "  1) nfqws-keenetic     (v1)"
+    echo "  2) nfqws2-keenetic    (v2, рекомендуется)"
+    echo "  3) nfqws-keenetic-web (веб-интерфейс :90)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) install_nfqws1 ;;
+      2) install_nfqws2 ;;
+      3) install_web ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор." ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 2. Стратегии (скачивание из rndnaame/nfqws-menu + адаптация путей под OpenWrt)
+# ---------------------------------------------------------------------------
+REPO_SHA256SUMS_CACHE="${CACHE_DIR}/repo_SHA256SUMS"
+ensure_repo_sha256sums() {
+  local now mtime age=99999
+  if [ -f "$REPO_SHA256SUMS_CACHE" ] && [ -s "$REPO_SHA256SUMS_CACHE" ]; then
+    now=$(date +%s 2>/dev/null || echo 0)
+    mtime=$(date -r "$REPO_SHA256SUMS_CACHE" +%s 2>/dev/null || echo 0)
+    age=$((now - mtime))
+    [ "$age" -lt 3600 ] && return 0
+  fi
+  download_file "${RAW_BASE}/SHA256SUMS" "$REPO_SHA256SUMS_CACHE"
+}
+
+list_strategies() {
+  local ver="$1" dir res=""
+  dir="strategies/nfqws${ver}"
+  if ensure_repo_sha256sums; then
+    res=$(awk -v d="$dir/" '
+      $2 ~ ("^" d "[^/]+\\.conf$") {
+        f = $2
+        sub("^" d, "", f)
+        print f
+      }
+    ' "$REPO_SHA256SUMS_CACHE" | sort)
+  fi
+  if [ -z "$res" ]; then
+    res=$(fetch_url "${API_BASE}/contents/${dir}?ref=${BRANCH}" | \
+      grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+\.conf"' | \
+      sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort)
+  fi
+  if [ -z "$res" ] && [ -d "${STRAT_CACHE_DIR}/nfqws${ver}" ]; then
+    res=$(ls -1 "${STRAT_CACHE_DIR}/nfqws${ver}"/*.conf 2>/dev/null | xargs -n1 basename 2>/dev/null | sort)
+  fi
+  printf '%s\n' "$res"
+}
+
+detect_isp_interface() {
+  local iface=""
+  if command -v ip >/dev/null 2>&1; then
+    iface=$(ip route 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+  fi
+  if [ -z "$iface" ]; then
+    iface=$(route -n 2>/dev/null | awk '/^0\.0\.0\.0/ {print $8; exit}')
+  fi
+  if [ -z "$iface" ] && command -v uci >/dev/null 2>&1; then
+    iface=$(uci get network.wan.device 2>/dev/null || uci get network.wan.ifname 2>/dev/null || echo "")
+  fi
+  echo "$iface"
+}
+
+iface_has_global_ipv6() {
+  local ifaces="$1" iface
+  [ -z "$ifaces" ] && return 1
+  for iface in $ifaces; do
+    [ -z "$iface" ] && continue
+    if ip -6 addr show dev "$iface" scope global 2>/dev/null | grep -qE 'inet6[[:space:]]+[0-9a-fA-F]'; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+set_conf_var() {
+  local conf="$1" key="$2" val="$3" quoted="${4:-1}" line
+  if [ "$quoted" = "1" ]; then
+    line="${key}=\"${val}\""
+  else
+    line="${key}=${val}"
+  fi
+  if grep -qE "^${key}=" "$conf" 2>/dev/null; then
+    sed -i "s|^${key}=.*|${line}|" "$conf"
+  else
+    printf '%s\n' "$line" | cat - "$conf" > "${conf}.new" && mv "${conf}.new" "$conf"
+  fi
+}
+
+fix_isp_interface() {
+  local conf="$1" preferred="${2:-}" detected current ipv6_val chosen iface_for_v6
+  detected=$(detect_isp_interface)
+  if [ -z "$detected" ]; then
+    warn "Не удалось определить интерфейс провайдера (default route)."
+    return 1
+  fi
+  if [ -n "$preferred" ]; then
+    current=$(printf '%s' "$preferred" | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  else
+    current=$(grep -E '^ISP_INTERFACE=' "$conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  fi
+
+  info "Интерфейс провайдера (default route): ${GREEN}${detected}${NC}"
+  chosen="$detected"
+  if [ -n "$current" ] && [ "$current" != "$detected" ]; then
+    info "В старом конфиге было: ISP_INTERFACE=\"${YELLOW}${current}${NC}\""
+    if ! confirm_yes "Установить ISP_INTERFACE=\"${detected}\"?"; then
+      chosen="$current"
+    fi
+  fi
+  set_conf_var "$conf" "ISP_INTERFACE" "$chosen" 1
+  info "ISP_INTERFACE=\"$chosen\" записан в $conf"
+
+  iface_for_v6="${chosen:-$detected}"
+  if iface_has_global_ipv6 "$iface_for_v6"; then
+    ipv6_val=1
+    info "Найден глобальный IPv6 на $iface_for_v6 → IPV6_ENABLED=1"
+  else
+    ipv6_val=0
+    info "Глобальный IPv6 на $iface_for_v6 не найден → IPV6_ENABLED=0"
+  fi
+  set_conf_var "$conf" "IPV6_ENABLED" "$ipv6_val" 0
+}
+
+# Адаптация путей Entware -> OpenWrt в скачанном .conf
+adapt_conf_paths_openwrt() {
+  local conf="$1"
+  sed -i \
+    -e 's|/opt/etc/nfqws2/|/etc/nfqws2/|g' \
+    -e 's|/opt/etc/nfqws/|/etc/nfqws/|g' \
+    -e 's|/opt/var/log/|/var/log/|g' \
+    "$conf"
+}
+
+sync_blobs_and_lua_for_conf() {
+  local conf="$1" ver="$2" bdir ldir lua_dir
+  bdir=$(nfqws_blobs_dir "$ver")
+  ldir=$(nfqws_lists_dir "$ver")
+  lua_dir="/etc/nfqws2/lua"
+  mkdir -p "$bdir" "$ldir" /var/log 2>/dev/null || true
+  [ "$ver" = "2" ] && mkdir -p "$lua_dir" 2>/dev/null || true
+
+  ensure_blobs_sha256sums || true
+
+  # Извлекаем пути .bin из конфига
+  local bins bname bpath exp_sha cur_sha
+  bins=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.bin' "$conf" 2>/dev/null | sort -u)
+  for bpath in $bins; do
+    bname=$(basename "$bpath")
+    exp_sha=$(blob_expected_sha256 "$bname" 2>/dev/null || true)
+    if [ -f "$bpath" ] && [ -s "$bpath" ]; then
+      if [ -n "$exp_sha" ]; then
+        cur_sha=$(file_sha256 "$bpath" 2>/dev/null || true)
+        [ "$cur_sha" = "$exp_sha" ] && continue
+        warn "Хеш blob не совпал: $bname — перекачиваем..."
+      else
+        continue
+      fi
+    fi
+    info "Загрузка blob: $bname"
+    if download_file "${RAW_BASE}/strategies/blobs/${bname}" "$bpath"; then
+      if [ -n "$exp_sha" ]; then
+        cur_sha=$(file_sha256 "$bpath" 2>/dev/null || true)
+        if [ -n "$cur_sha" ] && [ "$cur_sha" != "$exp_sha" ]; then
+          error "Повреждён blob $bname (SHA256 не совпал), удалён."
+          rm -f "$bpath"
+        fi
+      fi
+    else
+      warn "Не удалось скачать blob: $bname"
+    fi
+  done
+
+  # Извлекаем пути .lua для nfqws2
+  if [ "$ver" = "2" ]; then
+    local luas lpath lname
+    luas=$(grep -oE '/etc/nfqws2/lua/[^"[:space:]]+\.lua' "$conf" 2>/dev/null | sort -u)
+    for lpath in $luas; do
+      lname=$(basename "$lpath")
+      if [ ! -s "$lpath" ]; then
+        info "Загрузка Lua: $lname"
+        download_file "${RAW_BASE}/strategies/lua/${lname}" "$lpath" || warn "Не удалось скачать $lname"
+      fi
+    done
+  fi
+
+  # Все .list файлы, упомянутые в конфиге + базовые списки
+  local lists_in_conf lfp lfn lst
+  lists_in_conf=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.list' "$conf" 2>/dev/null | sort -u)
+  for lfp in $lists_in_conf; do
+    lfn=$(basename "$lfp")
+    if [ ! -f "$lfp" ]; then
+      if [ "$lfn" = "auto.list" ]; then
+        : > "$lfp"
+      else
+        info "Загрузка списка: $lfn"
+        download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || : > "$lfp"
+      fi
+    fi
+  done
+
+  for lst in user.list exclude.list ipset.list ipset_exclude.list google.list auto.list; do
+    if [ ! -f "${ldir}/${lst}" ]; then
+      if [ "$lst" = "auto.list" ]; then
+        : > "${ldir}/${lst}"
+      else
+        download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" 2>/dev/null || : > "${ldir}/${lst}"
+      fi
+    fi
+  done
+}
+
+restore_backup_menu() {
+  local conf="$1" ver="$2" init_s
+  init_s=$(nfqws_init_path "$ver")
+  local baks="" i=0 f
+  for f in $(ls -1t "${conf}.bak."* 2>/dev/null); do
+    i=$((i + 1))
+    baks="${baks}${i}|${f}
+"
+    printf "  %2d) %s\n" "$i" "$(basename "$f")"
+  done
+  if [ "$i" -eq 0 ]; then
+    warn "Бэкапы для $conf не найдены."
+    return 1
+  fi
+  echo "   0) ${LBL_BACK}"
+  read_menu "Номер бэкапа: " || return 1
+  [ "${CHOICE:-0}" = "0" ] && return 0
+  local picked
+  picked=$(printf '%s' "$baks" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  if [ -z "$picked" ] || [ ! -f "$picked" ]; then
+    warn "Неверный номер."
+    return 1
+  fi
+  cp -f "$picked" "$conf"
+  info "Восстановлено из $picked"
+  service_restart "$init_s"
+}
+
+menu_strategies() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER"
+  local conf init_s old_isp="" had_rkn=0
+  conf=$(nfqws_conf_path "$ver")
+  init_s=$(nfqws_init_path "$ver")
+
+  if [ -f "$conf" ]; then
+    old_isp=$(grep -E '^ISP_INTERFACE=' "$conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    grep -qE '^MODE_LIST=.*rkn\.list' "$conf" 2>/dev/null && had_rkn=1
+  fi
+
+  info "Загрузка списка стратегий для nfqws${ver}..."
+  local list
+  list=$(list_strategies "$ver")
+  if [ -z "$list" ]; then
+    error "Не удалось получить список стратегий."
+    return 1
+  fi
+
+  echo
+  printf '%s\n' "${BOLD}── ${LBL_M2} (nfqws${ver}) ──${NC}"
+  local i=0 s map=""
+  for s in $list; do
+    i=$((i + 1))
+    map="${map}${i}|${s}
+"
+    printf "  %2d) %s\n" "$i" "$s"
+  done
+  echo "  99) Восстановить из бэкапа (.bak.*)"
+  echo "   0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    0|00|"") return 0 ;;
+    99) restore_backup_menu "$conf" "$ver"; return $? ;;
+  esac
+
+  local picked
+  picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  if [ -z "$picked" ]; then
+    warn "Неверный выбор."
+    return 1
+  fi
+
+  local tmp_conf="${TMPDIR}/${picked}"
+  info "Скачивание ${picked}..."
+  if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${picked}" "$tmp_conf"; then
+    error "Не удалось скачать стратегию ${picked}."
+    return 1
+  fi
+
+  # Нормализация CRLF -> LF и адаптация путей /opt/etc -> /etc
+  tr -d '\r' < "$tmp_conf" > "${tmp_conf}.lf"
+  mv -f "${tmp_conf}.lf" "$tmp_conf"
+  adapt_conf_paths_openwrt "$tmp_conf"
+
+  # Сохраним в оффлайн-кэш
+  mkdir -p "${STRAT_CACHE_DIR}/nfqws${ver}"
+  cp -f "$tmp_conf" "${STRAT_CACHE_DIR}/nfqws${ver}/${picked}" 2>/dev/null || true
+
+  backup_file "$conf"
+  mkdir -p "$(dirname "$conf")"
+  cp -f "$tmp_conf" "$conf"
+  info "Стратегия ${picked} применена в $conf"
+
+  fix_isp_interface "$conf" "$old_isp"
+
+  if [ "$had_rkn" -eq 1 ]; then
+    local ldir rkn_p
+    ldir=$(nfqws_lists_dir "$ver")
+    rkn_p="${ldir}/rkn.list"
+    if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$conf"; then
+      sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$conf" 2>/dev/null || true
+      info "Восстановлена привязка rkn.list в MODE_LIST."
+    fi
+  fi
+
+  sync_blobs_and_lua_for_conf "$conf" "$ver"
+
+  if confirm_no "Обновить списки (user.list, exclude.list, ipset.list, ipset_exclude.list, google.list)?"; then
+    local ldir lst
+    ldir=$(nfqws_lists_dir "$ver")
+    for lst in user.list exclude.list ipset.list ipset_exclude.list google.list; do
+      download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" && info "Обновлён ${lst}" || warn "Пропуск ${lst}"
+    done
+  fi
+
+  service_restart "$init_s"
+  info "Сервис перезапущен."
+}
+
+# ---------------------------------------------------------------------------
+# 3. Обновление IPSet List
+# ---------------------------------------------------------------------------
+menu_ipset() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER" ldir init_s tmp_ip std_url
+  ldir=$(nfqws_lists_dir "$ver")
+  init_s=$(nfqws_init_path "$ver")
+  tmp_ip="${TMPDIR}/ipset.tmp"
+  mkdir -p "$ldir"
+
+  echo
+  printf '%s\n' "${BOLD}── ${LBL_M3} (${ldir}) ──${NC}"
+  echo "  1) Flowseal (zapret-discord-youtube: ipset-service.txt → ipset.list)"
+  echo "  2) Стандартный IPSet от nfqws-keenetic / nfqws2-keenetic"
+  echo "  3) ipset.list + ipset_exclude.list (из rndnaame/nfqws-menu)"
+  echo "  4) ipset_as.list (AS-диапазоны)"
+  echo "  5) ipset_cf_full.list (Cloudflare полный)"
+  echo "  6) ipset_discord.list (Discord)"
+  echo "  0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    1)
+      if download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt" "$tmp_ip"; then
+        backup_file "${ldir}/ipset.list"
+        awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
+        info "Flowseal IPSet записан в ${ldir}/ipset.list"
+        service_restart "$init_s"
+      else
+        error "Ошибка загрузки Flowseal IPSet"
+      fi
+      ;;
+    2)
+      [ "$ver" = "1" ] && std_url="https://raw.githubusercontent.com/nfqws/nfqws-keenetic/master/etc/nfqws/ipset.list" \
+                       || std_url="https://raw.githubusercontent.com/nfqws/nfqws2-keenetic/master/etc/nfqws2/lists/ipset.list"
+      if download_file "$std_url" "$tmp_ip"; then
+        backup_file "${ldir}/ipset.list"
+        awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
+        info "Стандартный IPSet записан в ${ldir}/ipset.list"
+        service_restart "$init_s"
+      else
+        error "Ошибка загрузки стандартного IPSet"
+      fi
+      ;;
+    3)
+      download_file "${RAW_BASE}/strategies/lists/ipset.list" "${ldir}/ipset.list" && info "ipset.list обновлён" || error "Ошибка загрузки ipset.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_exclude.list" "${ldir}/ipset_exclude.list" && info "ipset_exclude.list обновлён" || warn "Ошибка ipset_exclude.list"
+      service_restart "$init_s"
+      ;;
+    4)
+      download_file "${RAW_BASE}/strategies/lists/ipset_as.list" "${ldir}/ipset_as.list" && info "ipset_as.list обновлён" || error "Ошибка загрузки"
+      service_restart "$init_s"
+      ;;
+    5)
+      download_file "${RAW_BASE}/strategies/lists/ipset_cf_full.list" "${ldir}/ipset_cf_full.list" && info "ipset_cf_full.list загружен" || error "Ошибка загрузки"
+      ;;
+    6)
+      download_file "${RAW_BASE}/strategies/lists/ipset_discord.list" "${ldir}/ipset_discord.list" && info "ipset_discord.list загружен" || error "Ошибка загрузки"
+      ;;
+    0|00|"") return 0 ;;
+    *) warn "Неверный выбор." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# 4. Загрузить rkn.list
+# ---------------------------------------------------------------------------
+menu_rkn() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER" ldir conf init_s rkn_p
+  ldir=$(nfqws_lists_dir "$ver")
+  conf=$(nfqws_conf_path "$ver")
+  init_s=$(nfqws_init_path "$ver")
+  rkn_p="${ldir}/rkn.list"
+  mkdir -p "$ldir"
+  check_free_space_kb 4096 || return 1
+
+  info "Загрузка rkn.list (125k+ доменов)..."
+  if download_file "${RAW_BASE}/strategies/lists/rkn.list" "$rkn_p"; then
+    local cnt
+    cnt=$(wc -l < "$rkn_p" 2>/dev/null || echo "?")
+    info "Загружено строк: ${cnt} → ${rkn_p}"
+    if [ -f "$conf" ] && ! grep -q "rkn.list" "$conf"; then
+      if confirm_yes "Подключить ${rkn_p} в MODE_LIST (${conf})?"; then
+        backup_file "$conf"
+        sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$conf" 2>/dev/null || true
+        info "rkn.list добавлен в MODE_LIST."
+      fi
+    fi
+    service_restart "$init_s"
+  else
+    error "Не удалось скачать rkn.list."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# 5. Обход блокировки DoT/DoH в конфиге NFQWS
+# ---------------------------------------------------------------------------
+menu_doh_bypass() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER" conf init_s filt_name tmp_f
+  conf=$(nfqws_conf_path "$ver")
+  init_s=$(nfqws_init_path "$ver")
+  [ -f "$conf" ] || { error "Конфиг $conf не найден."; return 1; }
+
+  filt_name="dns_filter_nfqws${ver}"
+  tmp_f="${TMPDIR}/${filt_name}"
+
+  echo
+  printf '%s\n' "${BOLD}── ${LBL_M5} (nfqws${ver}) ──${NC}"
+  echo "  1) Добавить/обновить правило обхода DoT/DoH в NFQWS_ARGS_CUSTOM"
+  echo "  2) Удалить правило обхода DoT/DoH (если добавлялось)"
+  echo "  0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    1)
+      if ! download_file "${RAW_BASE}/strategies/${filt_name}" "$tmp_f"; then
+        error "Не удалось скачать ${filt_name}."
+        return 1
+      fi
+      tr -d '\r' < "$tmp_f" > "${tmp_f}.lf"
+      mv -f "${tmp_f}.lf" "$tmp_f"
+      adapt_conf_paths_openwrt "$tmp_f"
+      backup_file "$conf"
+      # Удаляем старый блок если есть
+      sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      {
+        echo ""
+        echo "# BEGIN nfqws-menu DoT/DoH"
+        cat "$tmp_f"
+        echo "# END nfqws-menu DoT/DoH"
+      } >> "$conf"
+      info "Правило DoT/DoH добавлено в $conf"
+      service_restart "$init_s"
+      ;;
+    2)
+      backup_file "$conf"
+      sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      info "Блок DoT/DoH удалён из $conf"
+      service_restart "$init_s"
+      ;;
+    0|00|"") return 0 ;;
+    *) warn "Неверный выбор." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# 6. Смена активных fake:blob
+# ---------------------------------------------------------------------------
+menu_blobs() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER" conf init_s bdir
+  conf=$(nfqws_conf_path "$ver")
+  init_s=$(nfqws_init_path "$ver")
+  bdir=$(nfqws_blobs_dir "$ver")
+  [ -f "$conf" ] || { error "Конфиг $conf не найден."; return 1; }
+
+  ensure_blobs_sha256sums || { error "Не удалось загрузить SHA256SUMS для blobs."; return 1; }
+
+  # Находим текущие .bin в конфиге
+  local cur_bins i=0 b map=""
+  cur_bins=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.bin' "$conf" 2>/dev/null | sort -u)
+  if [ -z "$cur_bins" ]; then
+    warn "В конфиге $conf не найдены ссылки на .bin blobs."
+    return 0
+  fi
+
+  echo
+  printf '%s\n' "${BOLD}── Текущие .bin в ${conf} ──${NC}"
+  for b in $cur_bins; do
+    i=$((i + 1))
+    map="${map}${i}|${b}
+"
+    printf "  %2d) %s\n" "$i" "$b"
+  done
+  echo "   0) ${LBL_BACK}"
+  read_menu "Какой blob заменить [0]: " || return 0
+  [ "${CHOICE:-0}" = "0" ] && return 0
+
+  local target_path
+  target_path=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  [ -z "$target_path" ] && { warn "Неверный выбор."; return 1; }
+
+  # Список доступных blobs из SHA256SUMS
+  local avail j=0 amap="" ab
+  avail=$(awk '{f=$2; sub(/^.*\//,"",f); if (f ~ /\.bin$/) print f}' "$BLOBS_SUMS_CACHE" | sort -u)
+  echo
+  printf '%s\n' "${BOLD}── Доступные blobs в репозитории ──${NC}"
+  for ab in $avail; do
+    j=$((j + 1))
+    amap="${amap}${j}|${ab}
+"
+    printf "  %2d) %s\n" "$j" "$ab"
+  done
+  echo "   0) Отмена"
+  read_menu "Выберите новый blob [0]: " || return 0
+  [ "${CHOICE:-0}" = "0" ] && return 0
+
+  local new_name new_path
+  new_name=$(printf '%s' "$amap" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  [ -z "$new_name" ] && { warn "Неверный выбор."; return 1; }
+  new_path="${bdir}/${new_name}"
+
+  if [ ! -s "$new_path" ]; then
+    info "Скачивание ${new_name}..."
+    download_file "${RAW_BASE}/strategies/blobs/${new_name}" "$new_path" || { error "Ошибка загрузки."; return 1; }
+  fi
+
+  backup_file "$conf"
+  sed -i "s|${target_path}|${new_path}|g" "$conf"
+  info "Заменено: $(basename "$target_path") → ${new_name}"
+  service_restart "$init_s"
+}
+
+# ---------------------------------------------------------------------------
+# 7. Обновление hosts (/etc/hosts) с выбором секций
+# ---------------------------------------------------------------------------
+menu_hosts() {
+  local tmp_h="${TMPDIR}/hosts" sec_file="${TMPDIR}/hosts_sec" sel_file="${TMPDIR}/hosts_sel"
+  info "Загрузка hosts..."
+  if ! download_file "${RAW_BASE}/hosts" "$tmp_h"; then
+    error "Не удалось скачать hosts."
+    return 1
+  fi
+  tr -d '\r' < "$tmp_h" > "${tmp_h}.lf"
+  mv -f "${tmp_h}.lf" "$tmp_h"
+
+  awk '/^#/ {
+    name = $0
+    sub(/^#+[ \t]*/, "", name)
+    gsub(/[ \t]+$/, "", name)
+    if (name != "") print name
+  }' "$tmp_h" > "$sec_file"
+
+  if [ ! -s "$sec_file" ]; then
+    error "В файле hosts нет секций (#...)."
+    return 1
+  fi
+
+  echo
+  printf '%s\n' "${BOLD}Какие записи добавить в /etc/hosts (можно через запятую или все)?${NC}"
+  local i=1 sec all_num
+  while IFS= read -r sec || [ -n "$sec" ]; do
+    printf "  %d) #%s\n" "$i" "$sec"
+    i=$((i + 1))
+  done < "$sec_file"
+  all_num=$i
+  printf "  %d) Все\n" "$all_num"
+  printf "  %s88) Удалить записи%s\n" "$RED" "$NC"
+  printf "  %s99) Просмотреть записи%s\n" "$YELLOW" "$NC"
+  echo "  0) ${LBL_BACK}"
+  printf '%s\n' "${DIM}────────────────────────────────────────────────────────${NC}"
+  read_menu "Выберите варианты [0]: " || return 0
+  [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] && return 0
+
+  local c want_view=0 want_del=0 want_all=0 picked_nums=""
+  for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
+    case "$c" in
+      99) want_view=1 ;;
+      88) want_del=1 ;;
+      "$all_num") want_all=1 ;;
+      *[!0-9]*|"") ;;
+      *) picked_nums="${picked_nums} ${c}" ;;
+    esac
+  done
+
+  if [ "$want_view" -eq 1 ]; then
+    echo
+    printf '%s\n' "${BOLD}${YELLOW}Текущие записи nfqws-menu в /etc/hosts:${NC}"
+    if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+      sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
+        grep -v '^#' | grep -v '^[[:space:]]*$' | \
+        awk '{printf "  %-40s -> %s\n", $2, $1}'
+    else
+      printf "  %s— записей нет —%s\n" "$DIM" "$NC"
+    fi
+    return 0
+  fi
+
+  if [ "$want_del" -eq 1 ]; then
+    backup_file /etc/hosts
+    sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+    /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+    info "Блок nfqws-menu удалён из /etc/hosts."
+    return 0
+  fi
+
+  if [ "$want_all" -eq 1 ]; then
+    cp -f "$tmp_h" "$sel_file"
+  else
+    [ -z "$picked_nums" ] && { warn "Ничего не выбрано."; return 1; }
+    awk -v nums="$picked_nums" '
+      BEGIN {
+        n = split(nums, arr, " ")
+        for (i = 1; i <= n; i++) if (arr[i] != "") want[arr[i] + 0] = 1
+        sec = 0
+      }
+      /^#/ {
+        name = $0
+        sub(/^#+[ \t]*/, "", name)
+        gsub(/[ \t]+$/, "", name)
+        if (name != "") sec++
+        if (want[sec]) print $0
+        next
+      }
+      want[sec] && $0 !~ /^[[:space:]]*$/ { print $0 }
+    ' "$tmp_h" > "$sel_file"
+  fi
+
+  if [ ! -s "$sel_file" ]; then
+    warn "Выбранные секции пусты."
+    return 1
+  fi
+
+  backup_file /etc/hosts
+  sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+  {
+    echo "# BEGIN nfqws-menu hosts"
+    cat "$sel_file"
+    echo "# END nfqws-menu hosts"
+  } >> /etc/hosts
+  /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+  local cnt
+  cnt=$(grep -cvE '^[[:space:]]*(#|$)' "$sel_file" 2>/dev/null || echo "?")
+  info "/etc/hosts обновлён (записей: ${cnt}), dnsmasq перезагружен."
+}
+
+# ---------------------------------------------------------------------------
+# 10. Игровая стратегия (Game Filter для nfqws2)
+# ---------------------------------------------------------------------------
+menu_gamefilter() {
+  local conf="/etc/nfqws2/nfqws2.conf" init_s="/etc/init.d/nfqws2-keenetic"
+  [ -f "$conf" ] || { error "Конфиг $conf не найден (Game Filter поддерживается для nfqws2)."; return 1; }
+
+  local gf_status="выключен"
+  grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && gf_status="${GREEN}включён${NC}"
+
+  echo
+  printf '%s\n' "${BOLD}── ${LBL_M10} ──${NC}"
+  printf "  Статус: %s\n\n" "$gf_status"
+  echo "  1) Включить Game Filter (TCP/UDP 1024-65535 для ipset.list)"
+  echo "  2) Выключить Game Filter (вернуть стандартные порты)"
+  echo "  0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    1)
+      backup_file "$conf"
+      sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      cat >> "$conf" <<'EOF'
+
+# BEGIN nfqws-menu GameFilter
+NFQWS_BASE_ARGS="${NFQWS_BASE_ARGS} --blob=gf_tls:@/etc/nfqws2/blobs/tls_clienthello_4pda_to.bin --blob=gf_game:@/etc/nfqws2/blobs/quic_initial_4pda_to.bin"
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--name=GameFilter_TCP
+--filter-tcp=1024-2052,2054-2082,2084-2086,2088-2095,2097-8442,8444-65535
+--ipset=/etc/nfqws2/lists/ipset.list
+--ipset-exclude=/etc/nfqws2/lists/ipset_exclude.list
+--out-range=-n3
+--payload=all
+--lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=gf_tls:payload=all
+--new
+--name=GameFilter_UDP
+--filter-udp=1024-19293,19345-49999,50101-65535
+--ipset=/etc/nfqws2/lists/ipset.list
+--ipset-exclude=/etc/nfqws2/lists/ipset_exclude.list
+--out-range=-n2
+--payload=all
+--lua-desync=fake:blob=gf_game:repeats=12:payload=all"
+TCP_PORTS=80,443,1024:65535
+UDP_PORTS=443,1024:65535
+# END nfqws-menu GameFilter
+EOF
+      sync_blobs_and_lua_for_conf "$conf" "2"
+      service_restart "$init_s"
+      info "Game Filter включён (TCP/UDP 1024-65535), сервис перезапущен."
+      ;;
+    2)
+      backup_file "$conf"
+      sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      service_restart "$init_s"
+      info "Game Filter выключен, восстановлены порты из стратегии."
+      ;;
+    0|00|"") return 0 ;;
+    *) warn "Неверный выбор." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# 13. Проверка доступности и автоподбор стратегии
+# ---------------------------------------------------------------------------
+_diag_probe_url() {
+  local label="$1" url="$2" res code t
+  if command -v curl >/dev/null 2>&1; then
+    res=$(curl -sIL --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null || echo "000 0")
+    code="${res%% *}"
+    t="${res##* }"
+    if [ "$code" != "000" ] && [ -n "$code" ]; then
+      printf "  %-28s %sHTTP %s%s (%ss)\n" "$label" "$GREEN" "$code" "$NC" "$t"
+      return 0
+    else
+      printf "  %-28s %sFAIL%s\n" "$label" "$RED" "$NC"
+      return 1
+    fi
+  else
+    if _http_get_stdout "$url" >/dev/null 2>&1; then
+      printf "  %-28s %sOK%s\n" "$label" "$GREEN" "$NC"
+      return 0
+    else
+      printf "  %-28s %sFAIL%s\n" "$label" "$RED" "$NC"
+      return 1
+    fi
+  fi
+}
+
+diag_quick_check() {
+  echo
+  printf '%s\n' "${BOLD}── Состояние служб и NFQUEUE ──${NC}"
+  refresh_nfqws_flags
+  [ "$HAS_NFQWS1" -eq 1 ] && { nfqws_service_running 1 && info "nfqws (v1): запущен" || warn "nfqws (v1): остановлен"; }
+  [ "$HAS_NFQWS2" -eq 1 ] && { nfqws_service_running 2 && info "nfqws2 (v2): запущен" || warn "nfqws2 (v2): остановлен"; }
+  if check_nfqueue_kmods; then
+    info "Модули NFQUEUE: OK"
+  else
+    warn "Модули NFQUEUE не обнаружены"
+  fi
+  echo
+  printf '%s\n' "${BOLD}── Проверка доступности (HTTPS) ──${NC}"
+  _diag_probe_url "YouTube" "https://www.youtube.com" || true
+  _diag_probe_url "GoogleVideo (streams)" "https://redirector.googlevideo.com" || true
+  _diag_probe_url "Discord" "https://discord.com" || true
+  _diag_probe_url "Cloudflare" "https://www.cloudflare.com" || true
+  _diag_probe_url "GitHub" "https://github.com" || true
+}
+
+diag_auto_benchmark() {
+  pick_nfqws_ver || return 0
+  local ver="$NFQWS_VER" conf init_s old_isp="" list s tmp_conf res_file
+  conf=$(nfqws_conf_path "$ver")
+  init_s=$(nfqws_init_path "$ver")
+  [ -f "$conf" ] && old_isp=$(grep -E '^ISP_INTERFACE=' "$conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+  [ -z "$old_isp" ] && old_isp=$(detect_isp_interface)
+
+  info "Загрузка списка стратегий для nfqws${ver}..."
+  list=$(list_strategies "$ver")
+  [ -z "$list" ] && { error "Список стратегий пуст."; return 1; }
+
+  echo
+  warn "Автоподбор по очереди применит каждую стратегию, перезапустит nfqws${ver} и проверит YouTube + Discord."
+  confirm_no "Начать автоподбор?" || return 0
+
+  backup_file "$conf"
+  local orig_bak="${TMPDIR}/orig_bench.conf"
+  [ -f "$conf" ] && cp -f "$conf" "$orig_bak"
+  res_file="${TMPDIR}/bench_results.txt"
+  : > "$res_file"
+
+  local ok_yt ok_ds score best_score=-1 best_strat=""
+  for s in $list; do
+    tmp_conf="${TMPDIR}/bench_${s}"
+    printf '%s' "${CYAN}[*] Тест: ${s} ... ${NC}"
+    if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${s}" "$tmp_conf"; then
+      echo "${RED}download fail${NC}"
+      continue
+    fi
+    tr -d '\r' < "$tmp_conf" > "${tmp_conf}.lf" && mv -f "${tmp_conf}.lf" "$tmp_conf"
+    adapt_conf_paths_openwrt "$tmp_conf"
+    cp -f "$tmp_conf" "$conf"
+    [ -n "$old_isp" ] && set_conf_var "$conf" "ISP_INTERFACE" "$old_isp" 1
+    sync_blobs_and_lua_for_conf "$conf" "$ver" >/dev/null 2>&1 || true
+    service_restart "$init_s"
+    sleep 2
+
+    ok_yt=0; ok_ds=0
+    if command -v curl >/dev/null 2>&1; then
+      curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://www.youtube.com" 2>/dev/null && ok_yt=1
+      curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://discord.com" 2>/dev/null && ok_ds=1
+    else
+      _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
+      _http_get_stdout "https://discord.com" >/dev/null 2>&1 && ok_ds=1
+    fi
+    score=$((ok_yt + ok_ds))
+    printf "YT:%s DS:%s\n" "$ok_yt" "$ok_ds"
+    printf "%d|%s|YT=%d DS=%d\n" "$score" "$s" "$ok_yt" "$ok_ds" >> "$res_file"
+    if [ "$score" -gt "$best_score" ]; then
+      best_score="$score"
+      best_strat="$s"
+    fi
+  done
+
+  echo
+  printf '%s\n' "${BOLD}── Итоги автоподбора (лучшая: ${best_strat:-нет}) ──${NC}"
+  sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-28s %s\n", $2, $3}'
+  echo
+  if [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
+    tmp_conf="${TMPDIR}/bench_${best_strat}"
+    cp -f "$tmp_conf" "$conf"
+    fix_isp_interface "$conf" "$old_isp"
+    sync_blobs_and_lua_for_conf "$conf" "$ver"
+    service_restart "$init_s"
+    info "Применена стратегия: ${best_strat}"
+  elif [ -f "$orig_bak" ]; then
+    cp -f "$orig_bak" "$conf"
+    service_restart "$init_s"
+    info "Восстановлен исходный конфиг."
+  fi
+}
+
+menu_diag() {
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M13} ──${NC}"
+    echo "  1) Быстрая проверка сайтов и службы nfqws"
+    echo "  2) Автоподбор стратегии (бенчмарк)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) diag_quick_check; pause ;;
+      2) diag_auto_benchmark; pause ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор." ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 8. warpscout (встроено в меню)
+# ---------------------------------------------------------------------------
+WS_BIN="/usr/bin/warpscout"
+WS_DATA_DIR="/etc/warpscout"
+WS_ACCOUNT_FILE="${WS_DATA_DIR}/warpscout-account.json"
+WS_SCAN_OUT="${WS_DATA_DIR}/warpscout-awg.list"
+WS_CONF_OUT="${WS_DATA_DIR}/warpscout-awg.conf"
+WS_JUNK_FILE="${WS_DATA_DIR}/warpscout-junk.env"
+WS_FIND_JUNK_LOG="${WS_DATA_DIR}/warpscout-find-junk.log"
+WS_GITHUB_REPO="vernette/warpscout"
+WS_PIN_VERSION="0.19.0"
+
+ws_asset_arch() {
+  case "$ARCH" in
+    aarch64) echo "arm64" ;;
+    mipsel)  echo "mipsle" ;;
+    mips)    echo "mips" ;;
+    x86_64)  echo "amd64" ;;
+    x86)     echo "386" ;;
+    armv7)   echo "armv7" ;;
+    *)       echo "" ;;
+  esac
+}
+
+ws_is_installed() { [ -x "$WS_BIN" ]; }
+ws_installed_version() { "$WS_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+ws_has_account() { [ -s "$WS_ACCOUNT_FILE" ]; }
+ws_has_conf() { [ -s "$WS_CONF_OUT" ]; }
+ws_has_amneziawg_kmod() {
+  [ -n "$(find /lib/modules -name '*amneziawg*' 2>/dev/null | head -1)" ] && return 0
+  command -v awg >/dev/null 2>&1 && return 0
+  return 1
+}
+
+ws_do_install() {
+  check_free_space_kb 5120 || return 1
+  local asset_arch ver json tag tgz url exdir bin_found
+  asset_arch=$(ws_asset_arch)
+  if [ -z "$asset_arch" ]; then
+    error "Архитектура '${ARCH}' не поддерживается warpscout."
+    return 1
+  fi
+  info "Определение последней версии ${WS_GITHUB_REPO}..."
+  json=$(_http_get_stdout "https://api.github.com/repos/${WS_GITHUB_REPO}/releases/latest" || echo "")
+  tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+  tag="${tag#v}"
+  ver="${tag:-$WS_PIN_VERSION}"
+  info "Версия: ${ver}, архитектура: ${ARCH} (${asset_arch})"
+
+  tgz="${TMPDIR}/warpscout.tar.gz"
+  url="https://github.com/${WS_GITHUB_REPO}/releases/download/v${ver}/warpscout_${ver}_linux_${asset_arch}.tar.gz"
+  info "Скачивание: $url"
+  if ! download_file "$url" "$tgz"; then
+    error "Не удалось скачать архив warpscout."
+    return 1
+  fi
+
+  exdir="${TMPDIR}/ws-extract"
+  rm -rf "$exdir" && mkdir -p "$exdir"
+  if ! tar -xzf "$tgz" -C "$exdir" 2>/dev/null; then
+    error "Ошибка распаковки tar.gz."
+    return 1
+  fi
+  bin_found=$(find "$exdir" -type f -name 'warpscout' 2>/dev/null | head -1)
+  if [ -z "$bin_found" ]; then
+    error "Бинарник warpscout не найден в архиве."
+    return 1
+  fi
+  cp -f "$bin_found" "$WS_BIN"
+  chmod +x "$WS_BIN"
+  info "warpscout $(ws_installed_version) установлен в $WS_BIN"
+}
+
+ws_do_register() {
+  ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
+  if ws_has_account; then
+    warn "Файл аккаунта уже существует: $WS_ACCOUNT_FILE"
+    confirm_no "Пересоздать аккаунт WARP?" || return 0
+  fi
+  mkdir -p "$WS_DATA_DIR"
+  (
+    cd "$WS_DATA_DIR" || exit 1
+    info "Запуск warpscout register..."
+    if "$WS_BIN" register -o "$WS_ACCOUNT_FILE"; then
+      info "Аккаунт сохранён: $WS_ACCOUNT_FILE"
+    else
+      error "Ошибка регистрации аккаунта WARP."
+      exit 1
+    fi
+  )
+}
+
+ws_load_junk() {
+  WS_JC=""; WS_JMIN=""; WS_JMAX=""; WS_I1=""
+  [ -f "$WS_JUNK_FILE" ] || return 1
+  . "$WS_JUNK_FILE" 2>/dev/null || true
+  [ -n "${WS_JC:-}" ]
+}
+
+ws_save_junk() {
+  mkdir -p "$WS_DATA_DIR"
+  {
+    printf 'WS_JC=%s\n' "${WS_JC:-}"
+    printf 'WS_JMIN=%s\n' "${WS_JMIN:-}"
+    printf 'WS_JMAX=%s\n' "${WS_JMAX:-}"
+    printf "WS_I1='%s'\n" "${WS_I1:-}"
+  } > "$WS_JUNK_FILE"
+}
+
+ws_patch_conf_junk() {
+  local conf="$1"
+  [ -f "$conf" ] || return 1
+  awk -v jc="$WS_JC" -v jmin="$WS_JMIN" -v jmax="$WS_JMAX" -v i1="$WS_I1" '
+    BEGIN { sjc=0; sjmin=0; sjmax=0; si1=0 }
+    /^[[:space:]]*[Jj]c[[:space:]]*=/   { if (jc!="")   { print "Jc = " jc; sjc=1; next } }
+    /^[[:space:]]*[Jj]min[[:space:]]*=/ { if (jmin!="") { print "Jmin = " jmin; sjmin=1; next } }
+    /^[[:space:]]*[Jj]max[[:space:]]*=/ { if (jmax!="") { print "Jmax = " jmax; sjmax=1; next } }
+    /^[[:space:]]*[Ii]1[[:space:]]*=/   { if (i1!="")   { print "I1 = " i1; si1=1; next } }
+    /^\[Peer\]/ {
+      if (jc!="" && !sjc)     { print "Jc = " jc; sjc=1 }
+      if (jmin!="" && !sjmin) { print "Jmin = " jmin; sjmin=1 }
+      if (jmax!="" && !sjmax) { print "Jmax = " jmax; sjmax=1 }
+      if (i1!="" && !si1)     { print "I1 = " i1; si1=1 }
+    }
+    { print }
+  ' "$conf" > "${conf}.tmp" && mv -f "${conf}.tmp" "$conf"
+}
+
+ws_do_scan() {
+  ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
+  mkdir -p "$WS_DATA_DIR"
+  local args="scan -o $WS_SCAN_OUT"
+  if ws_has_account; then
+    args="$args -a $WS_ACCOUNT_FILE -c $WS_CONF_OUT"
+  else
+    warn "Аккаунт не найден — будет создан только список эндпоинтов (без .conf)."
+  fi
+  if ws_load_junk; then
+    info "Найдены сохранённые junk-параметры: Jc=${WS_JC} Jmin=${WS_JMIN} Jmax=${WS_JMAX}"
+    if confirm_yes "Использовать их при сканировании?"; then
+      [ -n "$WS_JC" ]   && args="$args -jc $WS_JC"
+      [ -n "$WS_JMIN" ] && args="$args -jmin $WS_JMIN"
+      [ -n "$WS_JMAX" ] && args="$args -jmax $WS_JMAX"
+      [ -n "$WS_I1" ]   && args="$args -i1 $WS_I1"
+    fi
+  fi
+  info "Запуск: $WS_BIN $args"
+  (
+    cd "$WS_DATA_DIR" || exit 1
+    # shellcheck disable=SC2086
+    if "$WS_BIN" $args; then
+      info "Сканирование завершено."
+      [ -f "$WS_SCAN_OUT" ] && info "Список эндпоинтов: $WS_SCAN_OUT"
+      [ -f "$WS_CONF_OUT" ] && info "Конфиг WARP: $WS_CONF_OUT"
+    else
+      error "Сканирование завершилось с ошибкой."
+      exit 1
+    fi
+  )
+}
+
+ws_do_find_junk() {
+  ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
+  mkdir -p "$WS_DATA_DIR"
+  info "Запуск warpscout find-junk (лог: $WS_FIND_JUNK_LOG)..."
+  (cd "$WS_DATA_DIR" && "$WS_BIN" find-junk 2>&1 | tee "$WS_FIND_JUNK_LOG")
+  local line
+  line=$(grep -E 'scan .*(-jc|--jc)|Good enough:.*jc=' "$WS_FIND_JUNK_LOG" 2>/dev/null | tail -1)
+  WS_JC=$(printf '%s' "$line" | sed -n 's/.*-\{1,2\}jc[= ]\([0-9][0-9]*\).*/\1/p')
+  WS_JMIN=$(printf '%s' "$line" | sed -n 's/.*-\{1,2\}jmin[= ]\([0-9][0-9]*\).*/\1/p')
+  WS_JMAX=$(printf '%s' "$line" | sed -n 's/.*-\{1,2\}jmax[= ]\([0-9][0-9]*\).*/\1/p')
+  WS_I1=$(printf '%s' "$line" | sed -n 's/.*-\{1,2\}i1[= ]\([^ ]*\).*/\1/p')
+  if [ -n "$WS_JC" ]; then
+    ws_save_junk
+    info "Найдены и сохранены: Jc=${WS_JC} Jmin=${WS_JMIN} Jmax=${WS_JMAX}"
+    if ws_has_conf && confirm_yes "Применить найденные параметры к ${WS_CONF_OUT}?"; then
+      ws_patch_conf_junk "$WS_CONF_OUT"
+      info "${WS_CONF_OUT} обновлён."
+    fi
+  else
+    warn "Не удалось автоматически извлечь параметры из лога."
+  fi
+}
+
+ws_conf_get() {
+  awk -F'=' -v k="$2" '
+    {
+      lhs=$1; gsub(/^[[:space:]]+|[[:space:]]+$/, "", lhs)
+      if (tolower(lhs) == tolower(k)) {
+        sub(/^[^=]*=/, "", $0)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", $0)
+        print $0; exit
+      }
+    }
+  ' "$1"
+}
+
+ws_do_apply_uci() {
+  ws_has_conf || { error "Файл $WS_CONF_OUT не найден. Сначала выполните сканирование (пункт 3)."; return 1; }
+  command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена (нужен OpenWrt)."; return 1; }
+
+  local priv pub addr mtu ep ep_host ep_port jc jmin jmax s1 s2 h1 h2 h3 h4 i1
+  priv=$(ws_conf_get "$WS_CONF_OUT" "PrivateKey")
+  addr=$(ws_conf_get "$WS_CONF_OUT" "Address" | cut -d, -f1 | tr -d ' ')
+  mtu=$(ws_conf_get "$WS_CONF_OUT" "MTU")
+  pub=$(ws_conf_get "$WS_CONF_OUT" "PublicKey")
+  ep=$(ws_conf_get "$WS_CONF_OUT" "Endpoint")
+  ep_host="${ep%:*}"; ep_port="${ep##*:}"
+  jc=$(ws_conf_get "$WS_CONF_OUT" "Jc")
+  jmin=$(ws_conf_get "$WS_CONF_OUT" "Jmin")
+  jmax=$(ws_conf_get "$WS_CONF_OUT" "Jmax")
+  s1=$(ws_conf_get "$WS_CONF_OUT" "S1")
+  s2=$(ws_conf_get "$WS_CONF_OUT" "S2")
+  h1=$(ws_conf_get "$WS_CONF_OUT" "H1")
+  h2=$(ws_conf_get "$WS_CONF_OUT" "H2")
+  h3=$(ws_conf_get "$WS_CONF_OUT" "H3")
+  h4=$(ws_conf_get "$WS_CONF_OUT" "H4")
+  i1=$(ws_conf_get "$WS_CONF_OUT" "I1")
+
+  [ -z "$mtu" ] && mtu="1280"
+  if [ -z "$priv" ] || [ -z "$pub" ] || [ -z "$ep_host" ]; then
+    error "Не удалось разобрать $WS_CONF_OUT."
+    return 1
+  fi
+
+  local proto="wireguard"
+  if ws_has_amneziawg_kmod; then
+    proto="amneziawg"
+    info "Обнаружена поддержка AmneziaWG (proto='amneziawg')."
+  else
+    warn "kmod-amneziawg не найден — используется стандартный WireGuard (proto='wireguard')."
+  fi
+
+  echo "Существующие интерфейсы WireGuard / AmneziaWG в UCI:"
+  local existing
+  existing=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto=['\"]\(wireguard\|amneziawg\)['\"].*/\1 (\2)/p")
+  if [ -n "$existing" ]; then
+    printf '%s\n' "$existing" | sed 's/^/  - /'
+  else
+    echo "  (нет)"
+  fi
+
+  read_menu "Имя UCI-интерфейса [warp0]: " || return 1
+  local ifname="${CHOICE:-warp0}"
+  local peer_sec="${proto}_${ifname}" peer_name="${ifname}_peer"
+
+  uci -q delete "network.${ifname}" || true
+  uci -q delete "network.${peer_name}" || true
+  uci set "network.${ifname}=interface"
+  uci set "network.${ifname}.proto=${proto}"
+  uci set "network.${ifname}.private_key=${priv}"
+  uci add_list "network.${ifname}.addresses=${addr}"
+  uci set "network.${ifname}.mtu=${mtu}"
+
+  if [ "$proto" = "amneziawg" ]; then
+    [ -n "$jc" ]   && uci set "network.${ifname}.awg_jc=${jc}"
+    [ -n "$jmin" ] && uci set "network.${ifname}.awg_jmin=${jmin}"
+    [ -n "$jmax" ] && uci set "network.${ifname}.awg_jmax=${jmax}"
+    [ -n "$s1" ]   && uci set "network.${ifname}.awg_s1=${s1}"
+    [ -n "$s2" ]   && uci set "network.${ifname}.awg_s2=${s2}"
+    [ -n "$h1" ]   && uci set "network.${ifname}.awg_h1=${h1}"
+    [ -n "$h2" ]   && uci set "network.${ifname}.awg_h2=${h2}"
+    [ -n "$h3" ]   && uci set "network.${ifname}.awg_h3=${h3}"
+    [ -n "$h4" ]   && uci set "network.${ifname}.awg_h4=${h4}"
+    [ -n "$i1" ]   && uci set "network.${ifname}.awg_i1=${i1}"
+  fi
+
+  uci set "network.${peer_name}=${peer_sec}"
+  uci set "network.${peer_name}.public_key=${pub}"
+  uci set "network.${peer_name}.endpoint_host=${ep_host}"
+  uci set "network.${peer_name}.endpoint_port=${ep_port}"
+  uci set "network.${peer_name}.persistent_keepalive=25"
+  uci add_list "network.${peer_name}.allowed_ips=0.0.0.0/0"
+
+  if confirm_no "Включить маршрут по умолчанию через ${ifname} (route_allowed_ips=1)?"; then
+    uci set "network.${peer_name}.route_allowed_ips=1"
+  else
+    uci set "network.${peer_name}.route_allowed_ips=0"
+  fi
+  uci commit network
+
+  if confirm_yes "Добавить ${ifname} в зону firewall 'wan' (для NAT)?"; then
+    local z_idx
+    z_idx=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\(@zone\[[0-9]*\]\)\.name=['\"]wan['\"].*/\1/p" | head -1)
+    if [ -n "$z_idx" ] && ! uci get "firewall.${z_idx}.network" 2>/dev/null | grep -qw "$ifname"; then
+      uci add_list "firewall.${z_idx}.network=${ifname}"
+      uci commit firewall
+      /etc/init.d/firewall reload 2>/dev/null || true
+    fi
+  fi
+
+  info "Поднятие интерфейса ${ifname}..."
+  ifdown "$ifname" 2>/dev/null || true
+  ifup "$ifname" 2>/dev/null || /etc/init.d/network reload 2>/dev/null || true
+  info "Интерфейс ${ifname} настроен."
+}
+
+ws_do_check_tunnel() {
+  command -v curl >/dev/null 2>&1 || { error "Требуется curl."; return 1; }
+  local ifaces i=0 ifc map=""
+  ifaces=$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | cut -d@ -f1 | grep -E '^(wg|awg|warp|nwg)' || true)
+  if [ -z "$ifaces" ]; then
+    warn "Активные интерфейсы wg*/awg*/warp* не найдены."
+    read_menu "Введите имя интерфейса (Enter для отмены): " || return 0
+    [ -z "$CHOICE" ] && return 0
+    ifaces="$CHOICE"
+  fi
+  for ifc in $ifaces; do
+    i=$((i + 1))
+    map="${map}${i}|${ifc}
+"
+    printf "  %2d) %s\n" "$i" "$ifc"
+  done
+  read_menu "Выберите интерфейс [1]: " || return 0
+  local picked
+  picked=$(printf '%s' "$map" | awk -F'|' -v n="${CHOICE:-1}" '$1 == n {print $2; exit}')
+  [ -z "$picked" ] && { warn "Неверный выбор."; return 1; }
+
+  info "Проверка Cloudflare trace через ${picked}..."
+  local trace
+  trace=$(curl -fsSL --interface "$picked" --connect-timeout 6 --max-time 15 "https://cloudflare.com/cdn-cgi/trace" 2>/dev/null || echo "")
+  if [ -n "$trace" ]; then
+    printf '%s\n' "$trace" | grep -E '^(ip|loc|colo|warp)=' | sed 's/^/  /'
+  else
+    error "Не удалось подключиться через интерфейс ${picked}."
+  fi
+}
+
+ws_do_uninstall() {
+  confirm_no "Удалить бинарник ${WS_BIN}?" || return 0
+  rm -f "$WS_BIN"
+  info "Удалён: $WS_BIN"
+  if confirm_no "Удалить также конфиги и ключи (${WS_DATA_DIR})?"; then
+    rm -rf "$WS_DATA_DIR"
+    info "Удалён: $WS_DATA_DIR"
+  fi
+}
+
+run_warpscout() {
+  while :; do
+    clear 2>/dev/null || true
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+    printf '%s\n' "${BOLD}  WARPSCOUT (OpenWrt)${NC}  ${DIM}ARCH: ${ARCH:-?} ($(ws_asset_arch))${NC}"
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+    ws_is_installed && printf "  warpscout:  %s (%s)\n" "${GREEN}установлен${NC}" "$(ws_installed_version)" || printf "  warpscout:  %s\n" "${RED}не установлен${NC}"
+    ws_has_account  && printf "  Аккаунт:    %s\n" "${GREEN}есть${NC}" || printf "  Аккаунт:    %s\n" "${DIM}нет${NC}"
+    ws_has_conf     && printf "  Конфиг:     %s\n" "${GREEN}есть${NC} (${WS_CONF_OUT})" || printf "  Конфиг:     %s\n" "${DIM}нет${NC}"
+    echo
+    echo "  1) Установка / обновление warpscout"
+    echo "  2) Создать аккаунт (warpscout register)"
+    echo "  3) Сканирование адресов (AWG → list + conf)"
+    echo "  4) Автоматический поиск junk (find-junk)"
+    echo "  5) Применить conf в OpenWrt (UCI WireGuard / AmneziaWG)"
+    echo "  6) Проверка туннеля (curl --interface)"
+    echo " 88) Удаление warpscout"
+    echo "  0) ${LBL_BACK}"
+    echo
+    read_menu "${LBL_PROMPT}" || break
+    case "${CHOICE:-0}" in
+      1)  ws_do_install; pause ;;
+      2)  ws_do_register; pause ;;
+      3)  ws_do_scan; pause ;;
+      4)  ws_do_find_junk; pause ;;
+      5)  ws_do_apply_uci; pause ;;
+      6)  ws_do_check_tunnel; pause ;;
+      88) ws_do_uninstall; pause ;;
+      0|00|q|exit) break ;;
+      *)  warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 9. TG WS Proxy (встроено из StressOzz/Zapret-Manager)
+# ---------------------------------------------------------------------------
+TG_BIN_GO="/usr/bin/tg-ws-proxy-go"
+TG_VER_GO_FILE="/usr/bin/tg-ws-proxy-go_ver"
+TG_INIT_GO="/etc/init.d/tg-ws-proxy-go"
+TG_BIN_RS="/usr/bin/tg-ws-proxy-rs"
+TG_VER_RS_FILE="/usr/bin/tg-ws-proxy-rs_ver"
+TG_INIT_RS="/etc/init.d/tg-ws-proxy-rs"
+TG_SECRET_FILE="/etc/tg-ws-proxy/secret.conf"
+TG_MT_PIN="0.10"
+TG_GO_PIN="1.2.0"
+TG_RS_PIN="2.0.0"
+TG_GO_LATEST=""
+TG_RS_LATEST=""
+
+tg_gen_secret32() {
+  if [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
+    head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"'
+  elif command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 16
+  else
+    date +%s | md5sum | head -c 32
+  fi
+}
+
+tg_lan_ip() {
+  local ip=""
+  command -v uci >/dev/null 2>&1 && ip=$(uci -q get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
+  echo "${ip:-192.168.1.1}"
+}
+
+tg_refresh_latest() {
+  local json tag
+  if [ -z "$TG_GO_LATEST" ]; then
+    json=$(_http_get_stdout "https://api.github.com/repos/d0mhate/-tg-ws-proxy-Manager-go/releases/latest" || echo "")
+    tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+    TG_GO_LATEST="${tag#v}"
+    [ -z "$TG_GO_LATEST" ] && TG_GO_LATEST="$TG_GO_PIN"
+  fi
+  if [ -z "$TG_RS_LATEST" ]; then
+    json=$(_http_get_stdout "https://api.github.com/repos/valnesfjord/tg-ws-proxy-rs/releases/latest" || echo "")
+    tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+    TG_RS_LATEST="${tag#v}"
+    [ -z "$TG_RS_LATEST" ] && TG_RS_LATEST="$TG_RS_PIN"
+  fi
+}
+
+tg_stgws_domain() { tgws status 2>/dev/null | sed -n 's/^[[:space:]]*домен:[[:space:]]*//p' | head -n1; }
+
+tg_install_stgws() {
+  info "Установка sTGWS..."
+  local sh_tmp="${TMPDIR}/install-tgws.sh"
+  if ! download_file "https://gitlab.com/xyzmean/brb/-/raw/main/install-tgws.sh" "$sh_tmp"; then
+    error "Не удалось скачать установщик sTGWS!"
+    return 1
+  fi
+  sh "$sh_tmp" >/dev/null 2>&1 || true
+  rm -f "$sh_tmp"
+  [ -x /etc/init.d/tgws ] || { error "Установка sTGWS не удалась!"; return 1; }
+  info "Подбор домена (tgws pick)..."
+  /etc/init.d/tgws enable >/dev/null 2>&1 || true
+  /etc/init.d/tgws restart >/dev/null 2>&1 || true
+  tgws pick >/dev/null 2>&1 || true
+  local i=0
+  while [ "$i" -lt 20 ]; do
+    [ -n "$(tgws status 2>/dev/null)" ] && { info "sTGWS запущен! Домен: $(tg_stgws_domain)"; return 0; }
+    sleep 3; i=$((i + 1))
+  done
+  warn "sTGWS установлен, но домен пока не определился."
+}
+
+tg_remove_stgws() {
+  info "Удаление sTGWS..."
+  /etc/init.d/tgws disable >/dev/null 2>&1 || true
+  /etc/init.d/tgws stop >/dev/null 2>&1 || true
+  pkg_remove tgws 2>/dev/null || true
+  /usr/sbin/stgws apply --spec /dev/null --state-dir /var/lib/stgws >/dev/null 2>&1 || true
+  /usr/sbin/tgws apply --spec /dev/null --state-dir /var/lib/tgws >/dev/null 2>&1 || true
+  killall tgws stgws >/dev/null 2>&1 || true
+  nft delete table inet stgws >/dev/null 2>&1 || true
+  nft delete table inet tgws >/dev/null 2>&1 || true
+  rm -rf /etc/*tgws* /var/lib/*tgws* /var/lock/*tgws* /etc/rc.d/*tgws* /etc/init.d/*tgws* /usr/sbin/*tgws* /usr/bin/*tgws* /etc/config/*tgws* 2>/dev/null || true
+  info "sTGWS удалён."
+}
+
+tg_menu_stgws() {
+  while :; do
+    local inst_v dom
+    inst_v=$(pkg_version "tgws")
+    dom=$(tg_stgws_domain)
+    clear 2>/dev/null || true
+    printf '%s\n' "${MAGENTA}${BOLD}Меню sTGWS (beta)${NC}"
+    echo
+    warn "БЕТА-ВЕРСИЯ: устанавливайте с осторожностью."
+    [ -n "$(tgws status 2>/dev/null)" ] && printf "  Статус: %s\n" "${GREEN}запущен${NC}"
+    [ -n "$dom" ] && printf "  Домен:  %s\n" "${CYAN}${dom}${NC}"
+    [ -n "$inst_v" ] && printf "  Версия: %s\n" "${GREEN}${inst_v}${NC}"
+    echo
+    echo "  1) Установить / обновить sTGWS"
+    echo "  2) Удалить sTGWS"
+    echo "  3) Перезапустить sTGWS"
+    echo "  4) Перенастроить домен (tgws pick)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "${CHOICE:-0}" in
+      1) tg_install_stgws; pause ;;
+      2) tg_remove_stgws; pause ;;
+      3) /etc/init.d/tgws restart >/dev/null 2>&1 && info "sTGWS перезапущен" || error "Ошибка перезапуска"; pause ;;
+      4) tgws pick >/dev/null 2>&1; sleep 3; /etc/init.d/tgws restart >/dev/null 2>&1; info "Домен: $(tg_stgws_domain)"; pause ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор." ;;
+    esac
+  done
+}
+
+tg_install_go() {
+  tg_refresh_latest
+  local arch_f url
+  case "$ARCH" in
+    aarch64) arch_f="tg-ws-proxy-openwrt-aarch64" ;;
+    armv7)   arch_f="tg-ws-proxy-openwrt-armv7" ;;
+    mipsel)  arch_f="tg-ws-proxy-openwrt-mipsel_24kc" ;;
+    mips)    arch_f="tg-ws-proxy-openwrt-mips_24kc" ;;
+    x86_64)  arch_f="tg-ws-proxy-openwrt-x86_64" ;;
+    *) error "Архитектура не поддерживается для SOCKS5 Go: $ARCH"; return 1 ;;
+  esac
+  url="https://github.com/d0mhate/-tg-ws-proxy-Manager-go/releases/download/v${TG_GO_LATEST}/${arch_f}"
+  info "Скачивание ${arch_f} (v${TG_GO_LATEST})..."
+  download_file "$url" "$TG_BIN_GO" || { error "Ошибка скачивания."; return 1; }
+  chmod +x "$TG_BIN_GO"
+  echo "$TG_GO_LATEST" > "$TG_VER_GO_FILE"
+  if [ ! -f "$TG_INIT_GO" ]; then
+    cat > "$TG_INIT_GO" <<'EOF'
+#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/tg-ws-proxy-go --host 0.0.0.0 --port 2080 --cf-proxy --cf-proxy-first --cf-balance
+    procd_set_param respawn
+    procd_close_instance
+}
+EOF
+    chmod +x "$TG_INIT_GO"
+    "$TG_INIT_GO" enable >/dev/null 2>&1 || true
+  fi
+  "$TG_INIT_GO" restart >/dev/null 2>&1 || true
+  sleep 1
+  pidof tg-ws-proxy-go >/dev/null 2>&1 && info "TG WS Proxy SOCKS5 запущен (порт 2080)!" || warn "Установлен, но процесс не запущен."
+}
+
+tg_delete_go() {
+  [ -x "$TG_INIT_GO" ] && { "$TG_INIT_GO" stop >/dev/null 2>&1 || true; "$TG_INIT_GO" disable >/dev/null 2>&1 || true; }
+  rm -f "$TG_BIN_GO" "$TG_INIT_GO" "$TG_VER_GO_FILE"
+  info "TG WS Proxy SOCKS5 удалён."
+}
+
+tg_install_rs() {
+  tg_refresh_latest
+  local arch_f url tgz="${TMPDIR}/tg-rs.tar.gz" ex="${TMPDIR}/tg-rs" bin_f sec
+  case "$ARCH" in
+    aarch64) arch_f="tg-ws-proxy-aarch64-unknown-linux-musl" ;;
+    x86_64)  arch_f="tg-ws-proxy-x86_64-unknown-linux-musl" ;;
+    armv7)   arch_f="tg-ws-proxy-armv7-unknown-linux-musleabihf" ;;
+    mipsel)  arch_f="tg-ws-proxy-mipsel-unknown-linux-musl" ;;
+    mips)    arch_f="tg-ws-proxy-mips-unknown-linux-musl" ;;
+    *) error "Архитектура не поддерживается для Rust: $ARCH"; return 1 ;;
+  esac
+  url="https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v${TG_RS_LATEST}/${arch_f}.tar.gz"
+  info "Скачивание ${arch_f}.tar.gz (v${TG_RS_LATEST})..."
+  download_file "$url" "$tgz" || { error "Ошибка скачивания."; return 1; }
+  rm -rf "$ex" && mkdir -p "$ex"
+  tar -xzf "$tgz" -C "$ex" 2>/dev/null || { error "Ошибка распаковки."; return 1; }
+  bin_f=$(find "$ex" -type f -name 'tg-ws-proxy*' | head -1)
+  [ -z "$bin_f" ] && { error "Бинарник не найден в архиве."; return 1; }
+  cp -f "$bin_f" "$TG_BIN_RS"
+  chmod +x "$TG_BIN_RS"
+  echo "$TG_RS_LATEST" > "$TG_VER_RS_FILE"
+  if [ ! -f "$TG_INIT_RS" ]; then
+    sec=$(tg_gen_secret32)
+    cat > "$TG_INIT_RS" <<EOF
+#!/bin/sh /etc/rc.common
+START=99
+USE_PROCD=1
+
+start_service() {
+    procd_open_instance
+    procd_set_param command /usr/bin/tg-ws-proxy-rs --host 0.0.0.0 --port 2443 --secret ${sec} --default-domains --cf-balance --cf-priority
+    procd_set_param respawn
+    procd_close_instance
+}
+EOF
+    chmod +x "$TG_INIT_RS"
+    "$TG_INIT_RS" enable >/dev/null 2>&1 || true
+  fi
+  "$TG_INIT_RS" restart >/dev/null 2>&1 || true
+  sleep 1
+  pidof tg-ws-proxy-rs >/dev/null 2>&1 && info "TG WS Proxy Rust запущен (порт 2443)!" || warn "Установлен, но процесс не запущен."
+}
+
+tg_delete_rs() {
+  [ -x "$TG_INIT_RS" ] && { "$TG_INIT_RS" stop >/dev/null 2>&1 || true; "$TG_INIT_RS" disable >/dev/null 2>&1 || true; }
+  rm -f "$TG_BIN_RS" "$TG_INIT_RS" "$TG_VER_RS_FILE"
+  info "TG WS Proxy Rust удалён."
+}
+
+tg_install_mt() {
+  local go_suf raz url pkg_tmp
+  if [ "$PKG_MGR" = "apk" ]; then go_suf="r1"; raz="apk"; else go_suf="1"; raz="ipk"; fi
+  pkg_tmp="${TMPDIR}/tg-ws-proxy.${raz}"
+  url="https://github.com/spatiumstas/tg-ws-proxy-go/releases/download/${TG_MT_PIN}/tg-ws-proxy_${TG_MT_PIN}-${go_suf}_openwrt_${ARCH_RAW}.${raz}"
+  info "Загрузка $(basename "$url")..."
+  pkg_update || true
+  download_file "$url" "$pkg_tmp" || { error "Ошибка скачивания: $url"; return 1; }
+  if [ "$PKG_MGR" = "apk" ]; then
+    apk add --allow-untrusted "$pkg_tmp" >/dev/null 2>&1 || { error "Ошибка установки apk."; return 1; }
+  else
+    opkg install "$pkg_tmp" >/dev/null 2>&1 || { error "Ошибка установки opkg."; return 1; }
+  fi
+  mkdir -p "$(dirname "$TG_SECRET_FILE")"
+  grep -q '^SECRET=.' "$TG_SECRET_FILE" 2>/dev/null || echo "SECRET=$(tg_gen_secret32)" > "$TG_SECRET_FILE"
+  rm -f /etc/tg-ws-proxy.conf /etc/tg-ws-proxy.conf-opkg
+  /etc/init.d/tg-ws-proxy enable >/dev/null 2>&1 || true
+  /etc/init.d/tg-ws-proxy restart >/dev/null 2>&1 || true
+  sleep 1
+  pidof tg-ws-proxy >/dev/null 2>&1 && info "TG WS Proxy MTProto запущен (порт 1443)!" || warn "Установлен, но процесс не запущен."
+}
+
+tg_delete_mt() {
+  /etc/init.d/tg-ws-proxy stop >/dev/null 2>&1 || true
+  /etc/init.d/tg-ws-proxy disable >/dev/null 2>&1 || true
+  pkg_remove tg-ws-proxy 2>/dev/null || true
+  rm -rf /etc/tg-ws-proxy /etc/tg-ws-proxy.conf /etc/tg-ws-proxy.conf-opkg
+  info "TG WS Proxy MTProto удалён."
+}
+
+tg_restart_all() {
+  local s
+  for s in /etc/init.d/tg-ws-proxy /etc/init.d/tg-ws-proxy-go /etc/init.d/tg-ws-proxy-rs /etc/init.d/tgws; do
+    [ -x "$s" ] && "$s" restart >/dev/null 2>&1 || true
+  done
+  info "Все установленные TG WS Proxy перезапущены."
+}
+
+tg_remove_all() {
+  confirm_no "Удалить все установленные TG WS Proxy?" || return 0
+  local s
+  for s in /etc/init.d/tg-ws* /etc/init.d/tgws; do
+    [ -x "$s" ] || continue
+    "$s" stop >/dev/null 2>&1 || true
+    "$s" disable >/dev/null 2>&1 || true
+  done
+  pkg_remove tg-ws-proxy tgws 2>/dev/null || true
+  rm -rf /usr/bin/tg-ws* /etc/init.d/tg-ws* /etc/init.d/tgws /etc/tg-ws* /etc/tgws /etc/config/tg-ws* /etc/config/tgws 2>/dev/null || true
+  info "Все TG WS Proxy удалены."
+}
+
+run_tgws() {
+  local lan_ip v_go v_rs v_mt v_tgws go_act rs_act mt_act st sec_rs sec_mt
+  lan_ip=$(tg_lan_ip)
+  while :; do
+    tg_refresh_latest
+    v_go=$(cat "$TG_VER_GO_FILE" 2>/dev/null || true)
+    v_rs=$(cat "$TG_VER_RS_FILE" 2>/dev/null || true)
+    v_mt=$(pkg_version "tg-ws-proxy" | cut -d- -f1)
+    v_tgws=$(pkg_version "tgws")
+
+    go_act="install"; [ -f "$TG_BIN_GO" ] && [ -f "$TG_INIT_GO" ] && { [ "$v_go" = "$TG_GO_LATEST" ] && go_act="installed" || go_act="update"; }
+    rs_act="install"; [ -f "$TG_BIN_RS" ] && [ -f "$TG_INIT_RS" ] && { [ "$v_rs" = "$TG_RS_LATEST" ] && rs_act="installed" || rs_act="update"; }
+    mt_act="install"; [ -n "$v_mt" ] && { [ "$v_mt" = "$TG_MT_PIN" ] && mt_act="installed" || mt_act="update"; }
+
+    clear 2>/dev/null || true
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+    printf '%s\n' "${BOLD}  TG WS PROXY (OpenWrt)${NC}  ${DIM}ARCH: ${ARCH_RAW:-?} (${PKG_MGR:-?}) | LAN: ${lan_ip}${NC}"
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+
+    st=""
+    pidof tg-ws-proxy-go >/dev/null 2>&1 && st="${st:+$st / }SOCKS5"
+    pidof tg-ws-proxy-rs >/dev/null 2>&1 && st="${st:+$st / }Rust"
+    pidof tg-ws-proxy    >/dev/null 2>&1 && st="${st:+$st / }MTProto"
+    [ -n "$(tgws status 2>/dev/null)" ] && st="${st:+$st / }sTGWS"
+    [ -n "$st" ] && printf "  Запущено: %s\n" "${GREEN}${st}${NC}" || printf "  Запущено: %s\n" "${DIM}нет${NC}"
+
+    if pidof tg-ws-proxy-go >/dev/null 2>&1; then
+      printf "\n  ${CYAN}SOCKS5:${NC}  tg://socks?server=%s&port=2080\n" "$lan_ip"
+    fi
+    if pidof tg-ws-proxy-rs >/dev/null 2>&1 && [ -f "$TG_INIT_RS" ]; then
+      sec_rs=$(sed -n 's/.*--secret[[:space:]]*\([0-9a-fA-F]\{32\}\).*/\1/p' "$TG_INIT_RS" | head -1)
+      printf "\n  ${CYAN}Rust:${NC}    tg://proxy?server=%s&port=2443&secret=dd%s\n" "$lan_ip" "$sec_rs"
+    fi
+    if pidof tg-ws-proxy >/dev/null 2>&1 && [ -f "$TG_SECRET_FILE" ]; then
+      sec_mt=$(sed -n 's/^SECRET=//p' "$TG_SECRET_FILE" | head -1)
+      printf "\n  ${CYAN}MTProto:${NC} tg://proxy?server=%s&port=1443&secret=dd%s\n" "$lan_ip" "$sec_mt"
+    fi
+
+    echo
+    printf "  1) Меню sTGWS (beta)%s\n" "${v_tgws:+ [v$v_tgws]}"
+    case "$go_act" in
+      install)   echo "  2) Установить TG WS Proxy SOCKS5 (Go, :2080)" ;;
+      update)    echo "  2) Обновить   TG WS Proxy SOCKS5 (${v_go} → ${TG_GO_LATEST})" ;;
+      installed) echo "  2) Удалить    TG WS Proxy SOCKS5 (v${v_go})" ;;
+    esac
+    case "$rs_act" in
+      install)   echo "  3) Установить TG WS Proxy Rust (:2443)" ;;
+      update)    echo "  3) Обновить   TG WS Proxy Rust (${v_rs} → ${TG_RS_LATEST})" ;;
+      installed) echo "  3) Удалить    TG WS Proxy Rust (v${v_rs})" ;;
+    esac
+    case "$mt_act" in
+      install)   echo "  4) Установить TG WS Proxy MTProto (:1443)" ;;
+      update)    echo "  4) Обновить   TG WS Proxy MTProto (${v_mt} → ${TG_MT_PIN})" ;;
+      installed) echo "  4) Удалить    TG WS Proxy MTProto (v${v_mt})" ;;
+    esac
+    echo "  5) Удалить все TG WS Proxy"
+    echo "  6) Перезапустить все TG WS Proxy"
+    echo "  0) ${LBL_BACK}"
+    echo
+    read_menu "${LBL_PROMPT}" || break
+    case "${CHOICE:-0}" in
+      1) tg_menu_stgws ;;
+      2) case "$go_act" in install|update) tg_install_go ;; installed) tg_delete_go ;; esac; pause ;;
+      3) case "$rs_act" in install|update) tg_install_rs ;; installed) tg_delete_rs ;; esac; pause ;;
+      4) case "$mt_act" in install|update) tg_install_mt ;; installed) tg_delete_mt ;; esac; pause ;;
+      5) tg_remove_all; pause ;;
+      6) tg_restart_all; pause ;;
+      0|00|q|exit) break ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 12. AmneziaWG для OpenWrt (Slava-Shchipunov/awg-openwrt)
+# ---------------------------------------------------------------------------
+AWG_INSTALL_URL="https://raw.githubusercontent.com/Slava-Shchipunov/awg-openwrt/refs/heads/master/amneziawg-install.sh"
+
+run_awg_install() {
+  local tmp_awg="${TMPDIR}/amneziawg-install.sh"
+  info "Загрузка установщика AmneziaWG (Slava-Shchipunov/awg-openwrt)..."
+  if ! download_file "$AWG_INSTALL_URL" "$tmp_awg"; then
+    error "Не удалось скачать ${AWG_INSTALL_URL}"
+    return 1
+  fi
+  tr -d '\r' < "$tmp_awg" > "${tmp_awg}.lf"
+  mv -f "${tmp_awg}.lf" "$tmp_awg"
+  if [ -c /dev/tty ]; then
+    sh "$tmp_awg" </dev/tty
+  else
+    sh "$tmp_awg"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# 11. dpi-detector (встроено: Runnin4ik/dpi-detector)
+# ---------------------------------------------------------------------------
+DPI_BIN="/usr/bin/dpi-detector"
+DPI_PIN_VER="v5.0.0-alpha.21"
+
+dpi_target_name() {
+  case "$ARCH" in
+    aarch64) echo "dpi-detector-linux-arm64" ;;
+    x86_64)  echo "dpi-detector-linux-x86_64" ;;
+    armv7)   echo "dpi-detector-linux-armv7" ;;
+    mipsel)  echo "dpi-detector-linux-mipsel" ;;
+    mips)    echo "dpi-detector-linux-mips" ;;
+    *)       echo "" ;;
+  esac
+}
+
+dpi_install() {
+  check_free_space_kb 4096 || return 1
+  local target json tag ver url
+  target=$(dpi_target_name)
+  if [ -z "$target" ]; then
+    error "Архитектура '${ARCH}' не поддерживается dpi-detector."
+    return 1
+  fi
+  info "Поиск последнего релиза Runnin4ik/dpi-detector..."
+  json=$(_http_get_stdout "https://api.github.com/repos/Runnin4ik/dpi-detector/releases/latest" || echo "")
+  tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
+  ver="${tag:-$DPI_PIN_VER}"
+  url="https://github.com/Runnin4ik/dpi-detector/releases/download/${ver}/${target}"
+  info "Скачивание ${target} (${ver})..."
+  if ! download_file "$url" "$DPI_BIN"; then
+    error "Не удалось скачать dpi-detector: $url"
+    return 1
+  fi
+  chmod +x "$DPI_BIN"
+  info "dpi-detector установлен в $DPI_BIN"
+}
+
+dpi_run_bin() {
+  [ -x "$DPI_BIN" ] || return 1
+  echo
+  if [ -c /dev/tty ]; then
+    "$DPI_BIN" </dev/tty
+  else
+    "$DPI_BIN"
+  fi
+}
+
+run_dpi_detector() {
+  if [ ! -x "$DPI_BIN" ]; then
+    if confirm_yes "dpi-detector не установлен. Установить и запустить?"; then
+      dpi_install || return 1
+      dpi_run_bin
+    fi
+    return 0
+  fi
+
+  while :; do
+    local dv
+    dv=$("$DPI_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -1)
+    clear 2>/dev/null || true
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+    printf '%s\n' "${BOLD}  DPI-DETECTOR (OpenWrt)${NC}  ${DIM}v${dv:-?} | ARCH: ${ARCH:-?}${NC}"
+    printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+    echo
+    echo "  1) Запустить dpi-detector"
+    echo "  2) Обновить / переустановить"
+    echo "  3) Удалить dpi-detector"
+    echo "  0) ${LBL_BACK}"
+    echo
+    read_menu "${LBL_PROMPT}" || break
+    case "${CHOICE:-0}" in
+      1) dpi_run_bin; pause ;;
+      2) dpi_install; pause ;;
+      3) rm -f "$DPI_BIN"; info "dpi-detector удалён."; pause; break ;;
+      0|00|q|exit) break ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 12. AmneziaWG для OpenWrt (Slava-Shchipunov/awg-openwrt)
+# ---------------------------------------------------------------------------
+AWG_INSTALL_URL="https://raw.githubusercontent.com/Slava-Shchipunov/awg-openwrt/refs/heads/master/amneziawg-install.sh"
+
+run_awg_install() {
+  local tmp_awg="${TMPDIR}/amneziawg-install.sh"
+  info "Загрузка установщика AmneziaWG (Slava-Shchipunov/awg-openwrt)..."
+  if ! download_file "$AWG_INSTALL_URL" "$tmp_awg"; then
+    error "Не удалось скачать ${AWG_INSTALL_URL}"
+    return 1
+  fi
+  tr -d '\r' < "$tmp_awg" > "${tmp_awg}.lf"
+  mv -f "${tmp_awg}.lf" "$tmp_awg"
+  if [ -c /dev/tty ]; then
+    sh "$tmp_awg" </dev/tty
+  else
+    sh "$tmp_awg"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# S. Сервисные утилиты OpenWrt
+# ---------------------------------------------------------------------------
+FW4_RULESET_UC="/usr/share/firewall4/templates/ruleset.uc"
+
+flow_offload_enabled() {
+  local sw hw
+  sw=$(uci -q get firewall.@defaults[0].flow_offloading 2>/dev/null)
+  hw=$(uci -q get firewall.@defaults[0].flow_offloading_hw 2>/dev/null)
+  [ "$sw" = "1" ] || [ "$hw" = "1" ]
+}
+
+flow_offload_fix_applied() {
+  [ -f "$FW4_RULESET_UC" ] && grep -q 'ct original packets ge 30 flow offload @ft;' "$FW4_RULESET_UC" 2>/dev/null
+}
+
+toggle_flow_offload_fix() {
+  if [ ! -f "$FW4_RULESET_UC" ]; then
+    error "Файл $FW4_RULESET_UC не найден (нужен firewall4 / OpenWrt 22.03+)."
+    return 1
+  fi
+  if flow_offload_fix_applied; then
+    info "Отключаем FIX для Flow Offloading..."
+    sed -i 's/meta l4proto { tcp, udp } ct original packets ge 30 flow offload @ft;/meta l4proto { tcp, udp } flow offload @ft;/' "$FW4_RULESET_UC"
+    fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+    info "FIX для Flow Offloading отключён."
+  else
+    if ! grep -q 'meta l4proto { tcp, udp } flow offload @ft;' "$FW4_RULESET_UC" 2>/dev/null; then
+      warn "В $FW4_RULESET_UC не найдена стандартная строка 'meta l4proto { tcp, udp } flow offload @ft;'."
+      return 1
+    fi
+    info "Применяем FIX для Flow Offloading (offload после 30 пакетов)..."
+    sed -i 's/meta l4proto { tcp, udp } flow offload @ft;/meta l4proto { tcp, udp } ct original packets ge 30 flow offload @ft;/' "$FW4_RULESET_UC"
+    fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+    info "FIX для Flow Offloading успешно применён!"
+  fi
+}
+
+menu_backup_all() {
+  local bak_file="${MENU_DIR}/backup-$(date +%Y%m%d-%H%M%S).tar.gz" items="" d
+  for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang; do
+    [ -e "$d" ] && items="${items} ${d}"
+  done
+  if [ -z "$items" ]; then
+    warn "Нет данных для резервного копирования."
+    return 1
+  fi
+  # shellcheck disable=SC2086
+  if tar -czf "$bak_file" $items 2>/dev/null; then
+    info "Бэкап создан: ${bak_file} ($(du -h "$bak_file" 2>/dev/null | awk '{print $1}'))"
+  else
+    error "Ошибка создания бэкапа."
+    return 1
+  fi
+}
+
+menu_restore_all() {
+  local baks="" i=0 f map=""
+  for f in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
+    i=$((i + 1))
+    map="${map}${i}|${f}
+"
+    printf "  %2d) %s (%s)\n" "$i" "$(basename "$f")" "$(du -h "$f" 2>/dev/null | awk '{print $1}')"
+  done
+  [ "$i" -eq 0 ] && { warn "Архивы бэкапов в ${MENU_DIR} не найдены."; return 1; }
+  echo "   0) ${LBL_BACK}"
+  read_menu "Номер архива [0]: " || return 0
+  [ "${CHOICE:-0}" = "0" ] && return 0
+  local picked
+  picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  [ -z "$picked" ] || [ ! -f "$picked" ] && { warn "Неверный выбор."; return 1; }
+  confirm_no "Восстановить конфиги из $(basename "$picked") поверх текущих?" || return 0
+  if tar -xzf "$picked" -C / 2>/dev/null; then
+    info "Конфиги восстановлены."
+    [ -x /etc/init.d/nfqws-keenetic ] && /etc/init.d/nfqws-keenetic restart >/dev/null 2>&1 || true
+    [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart >/dev/null 2>&1 || true
+    /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+  else
+    error "Ошибка распаковки архива."
+    return 1
+  fi
+}
+
+menu_clear_logs() {
+  local sz
+  sz=$(du -ch /var/log/nfqws*.log 2>/dev/null | tail -1 | awk '{print $1}')
+  info "Текущий размер логов /var/log/nfqws*.log: ${sz:-0}"
+  if confirm_yes "Очистить логи /var/log/nfqws*.log?"; then
+    local f
+    for f in /var/log/nfqws*.log; do
+      [ -f "$f" ] && : > "$f"
+    done
+    info "Логи очищены."
+  fi
+}
+
+menu_service() {
+  local fo_lbl avail_mb
+  while :; do
+    avail_mb=$(( $(overlay_free_kb) / 1024 ))
+    if flow_offload_fix_applied; then
+      fo_lbl="Отключить FIX для Flow Offloading (firewall4) ${GREEN}[вкл]${NC}"
+    else
+      fo_lbl="Применить FIX для Flow Offloading (firewall4) ${DIM}[выкл]${NC}"
+    fi
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_SEC_SVC} (OpenWrt / ${PKG_MGR}) | /overlay free: ${avail_mb} МБ ──${NC}"
+    echo "  1) Обновить индекс и пакеты nfqws*"
+    echo "  2) Починить ${PKG_MGR} (снять lock, обновить индекс)"
+    echo "  3) Проверить модули ядра Netfilter (nfnetlink_queue / nft_queue)"
+    echo "  4) Перезапустить службы nfqws / nfqws2 / web"
+    printf "  5) %s\n" "$fo_lbl"
+    echo "  6) Создать бэкап всех конфигов (tar.gz)"
+    echo "  7) Восстановить конфиги из бэкапа (tar.gz)"
+    echo "  8) Очистить логи в RAM (/var/log/nfqws*.log)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        pkg_update || true
+        if [ "$PKG_MGR" = "opkg" ]; then
+          for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+            pkg_is_installed "$p" && opkg upgrade "$p"
+          done
+        elif [ "$PKG_MGR" = "apk" ]; then
+          apk upgrade nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web 2>/dev/null || true
+        fi
+        ;;
+      2)
+        opkg_kill_others
+        pkg_update && info "Индекс пакетов обновлён." || error "Ошибка обновления индекса."
+        ;;
+      3)
+        if check_nfqueue_kmods; then
+          info "Модули ядра NFQUEUE обнаружены."
+        else
+          warn "Модули NFQUEUE не найдены в lsmod/kmod."
+          if confirm_yes "Попробовать установить kmod-nfnetlink-queue и kmod-nft-queue?"; then
+            pkg_update || true
+            pkg_install kmod-nfnetlink-queue kmod-nft-queue 2>/dev/null || true
+          fi
+        fi
+        ;;
+      4)
+        [ -x /etc/init.d/nfqws-keenetic ] && /etc/init.d/nfqws-keenetic restart && info "nfqws-keenetic перезапущен"
+        [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart && info "nfqws2-keenetic перезапущен"
+        [ -x /etc/init.d/nfqws-keenetic-web ] && /etc/init.d/nfqws-keenetic-web restart && info "nfqws-keenetic-web перезапущен"
+        ;;
+      5) toggle_flow_offload_fix ;;
+      6) menu_backup_all ;;
+      7) menu_restore_all ;;
+      8) menu_clear_logs ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор." ;;
+    esac
+  done
+}
+
+# ---------------------------------------------------------------------------
+# 88. Удаление пакетов
+# ---------------------------------------------------------------------------
+menu_remove() {
+  echo
+  printf '%s\n' "${BOLD}── ${LBL_M88} ──${NC}"
+  echo "  1) Удалить nfqws-keenetic (v1)"
+  echo "  2) Удалить nfqws2-keenetic (v2)"
+  echo "  3) Удалить nfqws-keenetic-web"
+  echo "  4) Удалить warpscout"
+  echo "  5) Удалить всё (nfqws + web + warpscout)"
+  echo "  0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    1)
+      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
+      /etc/init.d/nfqws-keenetic disable 2>/dev/null || true
+      pkg_remove nfqws-keenetic 2>/dev/null || true
+      info "nfqws-keenetic удалён."
+      ;;
+    2)
+      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
+      /etc/init.d/nfqws2-keenetic disable 2>/dev/null || true
+      pkg_remove nfqws2-keenetic 2>/dev/null || true
+      info "nfqws2-keenetic удалён."
+      ;;
+    3)
+      /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
+      /etc/init.d/nfqws-keenetic-web disable 2>/dev/null || true
+      pkg_remove nfqws-keenetic-web 2>/dev/null || true
+      info "nfqws-keenetic-web удалён."
+      ;;
+    4)
+      rm -f /usr/bin/warpscout
+      if confirm_no "Удалить данные /etc/warpscout?"; then
+        rm -rf /etc/warpscout
+      fi
+      info "warpscout удалён."
+      ;;
+    5)
+      confirm_no "Удалить все компоненты nfqws и warpscout?" || return 0
+      for s in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+        /etc/init.d/"$s" stop 2>/dev/null || true
+        /etc/init.d/"$s" disable 2>/dev/null || true
+      done
+      pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
+      rm -f /usr/bin/warpscout
+      info "Компоненты удалены."
+      ;;
+    0|00|"") return 0 ;;
+    *) warn "Неверный выбор." ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# 99. Обновление (информация / проверка)
+# ---------------------------------------------------------------------------
+menu_update_self() {
+  local url_file="${MENU_DIR}/self_update_url" self_path tmp_self
+  [ -f "$url_file" ] && SELF_UPDATE_URL=$(tr -d ' \t\r\n' < "$url_file" 2>/dev/null)
+  info "Текущая версия меню: ${SCRIPT_VERSION} (OpenWrt)"
+  info "Списки стратегий, blobs и hosts синхронизируются напрямую с ${REPO} (${BRANCH})."
+  echo
+  echo "  1) Сбросить локальный кэш SHA256SUMS и стратегий"
+  if [ -n "$SELF_UPDATE_URL" ]; then
+    echo "  2) Обновить nfqws-menu.sh из ${SELF_UPDATE_URL}"
+  else
+    echo "  2) Задать URL для самообновления nfqws-menu.sh"
+  fi
+  echo "  0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  case "$CHOICE" in
+    1)
+      rm -f "$REPO_SHA256SUMS_CACHE" "$BLOBS_SUMS_CACHE" 2>/dev/null || true
+      info "Кэш очищен."
+      ;;
+    2)
+      if [ -z "$SELF_UPDATE_URL" ]; then
+        read_menu "Введите raw-URL скрипта nfqws-menu.sh: " || return 0
+        [ -z "$CHOICE" ] && return 0
+        SELF_UPDATE_URL="$CHOICE"
+        printf '%s\n' "$SELF_UPDATE_URL" > "$url_file"
+      fi
+      self_path=$(readlink -f "$0" 2>/dev/null || echo "$0")
+      tmp_self="${TMPDIR}/nfqws-menu.new.sh"
+      info "Скачивание ${SELF_UPDATE_URL}..."
+      if ! download_file "$SELF_UPDATE_URL" "$tmp_self"; then
+        error "Не удалось скачать обновление."
+        return 1
+      fi
+      tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
+      if ! sh -n "$tmp_self" 2>/dev/null; then
+        error "Скачанный файл не прошёл проверку синтаксиса sh -n!"
+        return 1
+      fi
+      backup_file "$self_path"
+      cp -f "$tmp_self" "$self_path"
+      chmod +x "$self_path"
+      info "Скрипт обновлён. Перезапуск..."
+      exec sh "$self_path"
+      ;;
+    0|00|"") return 0 ;;
+  esac
+}
+
+# ---------------------------------------------------------------------------
+# Отрисовка шапки и статуса
+# ---------------------------------------------------------------------------
+show_installed() {
+  local any=0 v st
+  printf '%s:\n' "${BOLD}${LBL_INSTALLED}${NC}"
+
+  if pkg_is_installed "nfqws-keenetic"; then
+    v=$(pkg_version "nfqws-keenetic")
+    nfqws_service_running 1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "nfqws-keenetic" "${CYAN}${v:-?}${NC}" "$st"
+    any=1
+  fi
+  if pkg_is_installed "nfqws2-keenetic"; then
+    v=$(pkg_version "nfqws2-keenetic")
+    nfqws_service_running 2 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "nfqws2-keenetic" "${CYAN}${v:-?}${NC}" "$st"
+    any=1
+  fi
+  if pkg_is_installed "nfqws-keenetic-web"; then
+    v=$(pkg_version "nfqws-keenetic-web")
+    printf "  %-22s %s\n" "nfqws-keenetic-web" "${CYAN}${v:-?}${NC}"
+    any=1
+  fi
+  if [ -x /usr/bin/warpscout ]; then
+    v=$(/usr/bin/warpscout --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+    printf "  %-22s %s\n" "warpscout" "${CYAN}${v:-installed}${NC}"
+    any=1
+  fi
+  if [ -x /usr/bin/tg-ws-proxy-go ]; then
+    v=$(cat /usr/bin/tg-ws-proxy-go_ver 2>/dev/null || echo "?")
+    pidof tg-ws-proxy-go >/dev/null 2>&1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "tg-ws-proxy-go" "${CYAN}${v}${NC}" "$st"
+    any=1
+  fi
+  if [ -x /usr/bin/tg-ws-proxy-rs ]; then
+    v=$(cat /usr/bin/tg-ws-proxy-rs_ver 2>/dev/null || echo "?")
+    pidof tg-ws-proxy-rs >/dev/null 2>&1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "tg-ws-proxy-rs" "${CYAN}${v}${NC}" "$st"
+    any=1
+  fi
+  if pkg_is_installed "tg-ws-proxy"; then
+    v=$(pkg_version "tg-ws-proxy")
+    pidof tg-ws-proxy >/dev/null 2>&1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "tg-ws-proxy" "${CYAN}${v:-?}${NC}" "$st"
+    any=1
+  fi
+  if pkg_is_installed "tgws"; then
+    v=$(pkg_version "tgws")
+    [ -n "$(tgws status 2>/dev/null)" ] && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "sTGWS" "${CYAN}${v:-?}${NC}" "$st"
+    any=1
+  fi
+  if [ -x /usr/bin/dpi-detector ]; then
+    v=$(/usr/bin/dpi-detector --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+[^[:space:]]*' | head -1)
+    printf "  %-22s %s\n" "dpi-detector" "${CYAN}${v:-installed}${NC}"
+    any=1
+  fi
+  if pkg_is_installed "amneziawg-tools" || command -v awg >/dev/null 2>&1; then
+    v=$(pkg_version "amneziawg-tools")
+    printf "  %-22s %s\n" "amneziawg" "${CYAN}${v:-installed}${NC}"
+    any=1
+  fi
+  [ "$any" -eq 0 ] && printf "  %s\n" "${DIM}${LBL_NONE}${NC}"
+}
+
+draw_menu() {
+  clear 2>/dev/null || true
+  printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+  printf '%s\n' "${BOLD}  NFQWS-MENU (OpenWrt)  v${SCRIPT_VERSION}${NC}"
+  printf '%s\n' "  ${DIM}${OWRT_RELEASE} | ${OWRT_MODEL} | ARCH: ${ARCH:-?} (${PKG_MGR:-?})${NC}"
+  printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
+
+  if (pkg_is_installed "nfqws-keenetic" || pkg_is_installed "nfqws2-keenetic") && ! check_nfqueue_kmods; then
+    printf '%s\n' "${RED}${BOLD}[!] Не найден модуль ядра NFQUEUE (kmod-nfnetlink-queue / kmod-nft-queue)${NC}"
+  fi
+  if flow_offload_enabled && ! flow_offload_fix_applied; then
+    printf '%s\n' "${RED}${BOLD}[!] Включён Flow Offloading — примените FIX в [S -> 5] для корректной работы nfqws${NC}"
+  elif flow_offload_fix_applied; then
+    printf '%s\n' "${GREEN}[+] Flow Offloading FIX: включён${NC}"
+  fi
+
+  show_installed
+  echo
+  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_COMP}${NC}"
+  printf "      1.  %s\n" "$LBL_M1"
+  echo
+  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_STRAT}${NC}"
+  printf "      2.  %s\n" "$LBL_M2"
+  printf "      3.  %s\n" "$LBL_M3"
+  printf "      4.  %s\n" "$LBL_M4"
+  printf "      5.  %s\n" "$LBL_M5"
+  printf "      6.  %s\n" "$LBL_M6"
+  printf "      7.  %s\n" "$LBL_M7"
+  printf "      10. %s\n" "$LBL_M10"
+  printf "      13. %s\n" "$LBL_M13"
+  echo
+  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
+  printf "      8.  %s\n" "$LBL_M8"
+  printf "      9.  %s\n" "$LBL_M9"
+  printf "      11. %s\n" "$LBL_M11"
+  printf "      12. %s\n" "$LBL_M12"
+  echo
+  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
+  printf "      88. %s\n" "$LBL_M88"
+  printf "      99. %s\n" "$LBL_M99"
+  printf "      00. %s\n" "$LBL_M00"
+  echo
+}
+
+# ---------------------------------------------------------------------------
+# Symlink /usr/bin/menu и CLI аргументы
+# ---------------------------------------------------------------------------
+ensure_menu_symlink() {
+  local self="" cand
+  if [ -f "$0" ]; then
+    self=$(readlink -f "$0" 2>/dev/null || true)
+    if [ -z "$self" ]; then
+      case "$0" in
+        /*) self="$0" ;;
+        *)  self="$(pwd)/$0" ;;
+      esac
+    fi
+  fi
+  case "$self" in
+    */sh|*/ash|*/bash|*/busybox|"")
+      for cand in "${MENU_DIR}/nfqws-menu.sh" "/root/nfqws-menu.sh" "/usr/bin/nfqws-menu.sh"; do
+        [ -f "$cand" ] && { self="$cand"; break; }
+      done
+      ;;
+  esac
+  if [ -n "$self" ] && [ -f "$self" ] && [ "$self" != "$BIN_LINK" ]; then
+    chmod +x "$self" 2>/dev/null || true
+    ln -sf "$self" "$BIN_LINK" 2>/dev/null || true
+  fi
+}
+
+show_help() {
+  cat <<EOF
+NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
+Использование: menu [команда]
+
+Команды:
+  1, nfqws       Установка NFQWS / NFQWS2 / Web
+  2, strategy    Выбор стратегии
+  3, ipset       Обновить IPSet List
+  4, rkn         Загрузить rkn.list
+  5, doh         Обход блокировки DoT/DoH
+  6, blob        Смена активных fake:blob
+  7, hosts       Обновление /etc/hosts
+  10, game       Игровая стратегия (Game Filter)
+  13, diag       Проверка и автоподбор стратегии (алиас: test)
+  8, warpscout   Запуск warpscout (алиас: warp)
+  9, tgws        Запуск TG WS Proxy (алиас: tg)
+  11, dpi        Запуск dpi-detector (алиас: dpi-detector)
+  12, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
+  S              Сервисные утилиты
+  u, U           Обновить пакеты nfqws*
+  88             Удаление пакетов
+  99             Очистить кэш / инфо
+  -h, help       Эта справка
+EOF
+}
+
+dispatch_choice() {
+  case "$1" in
+    1|nfqws)         menu_install_nfqws ;;
+    2|strategy)      menu_strategies ;;
+    3|ipset)         menu_ipset ;;
+    4|rkn)           menu_rkn ;;
+    5|doh)           menu_doh_bypass ;;
+    6|blob)          menu_blobs ;;
+    7|hosts)         menu_hosts ;;
+    10|game|gamefilter) menu_gamefilter ;;
+    13|diag|test)       menu_diag ;;
+    8|warpscout|warp) run_warpscout ;;
+    9|tgws|tg)       run_tgws ;;
+    11|dpi|dpi-detector) run_dpi_detector ;;
+    12|awg)          run_awg_install ;;
+    S|s)             menu_service ;;
+    77)              menu_change_language ;;
+    88)              menu_remove ;;
+    99)              menu_update_self ;;
+    u|U)             pkg_update ;;
+    0|00|q|exit)     return 2 ;;
+    *)               warn "Неизвестный пункт: $1"; return 1 ;;
+  esac
+}
+
+ensure_menu_symlink
+
+if [ $# -gt 0 ]; then
+  case "$1" in
+    -h|--help|help) show_help; exit 0 ;;
+    *) dispatch_choice "$1"; exit $? ;;
+  esac
+fi
+
+while :; do
+  draw_menu
+  drain_stdin
+  read_menu "${LBL_PROMPT}" || break
+  [ -z "$CHOICE" ] && CHOICE="00"
+  dispatch_choice "$CHOICE"
+  rc=$?
+  [ "$rc" -eq 2 ] && break
+  case "$CHOICE" in
+    1|8|9|11|13|S|s|77|nfqws|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
+    *) pause ;;
+  esac
+done
+
+exit 0
