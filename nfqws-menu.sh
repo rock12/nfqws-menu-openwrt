@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.12-openwrt
+# Версия: 1.0.13-openwrt
 
-SCRIPT_VERSION="1.0.12-openwrt"
+SCRIPT_VERSION="1.0.13-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1227,14 +1227,15 @@ zapret2_sync_flowseal_assets() {
     "list-google.txt:zapret-hosts-google.txt" \
     "list-general.txt:zapret-hosts-user.txt" \
     "list-exclude.txt:zapret-hosts-user-exclude.txt" \
-    "ipset-exclude.txt:zapret-ip-exclude.txt" \
-    "ipset-all.txt:zapret-ip-user.txt"
+    "ipset-exclude.txt:zapret-ip-exclude.txt"
   do
     src="${pair%%:*}"
     dst="${pair#*:}"
     [ -f "${list_dir}/${dst}" ] && backup_file "${list_dir}/${dst}"
     download_file "${FLOWSEAL_RAW}/lists/${src}" "${list_dir}/${dst}" && info "  ${src} → ${dst}" || warn "  пропуск ${src}"
   done
+  [ -f "${list_dir}/zapret-ip-user.txt" ] && backup_file "${list_dir}/zapret-ip-user.txt"
+  download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/zapret-ip-user.txt" && info "  .service/ipset-service.txt → zapret-ip-user.txt" || warn "  пропуск ipset-service.txt"
   for dst in cust1.txt cust2.txt zapret-ip-user-exclude.txt; do
     [ -f "${list_dir}/${dst}" ] || : > "${list_dir}/${dst}"
   done
@@ -1347,8 +1348,8 @@ EOF
 
   # Преобразуем аргументы winws2.exe в формат NFQWS2_OPT для OpenWrt
   local raw_opt="${TMPDIR}/flowseal_opt.txt"
-  awk '
-    BEGIN { started = 0 }
+  awk -v gf="$gf_on" '
+    BEGIN { started = 0; skip_gf = 0 }
     /winws2\.exe/ {
       started = 1
       # Берём всё после --wf-udp-out=... или %YoutubeWSOptions%
@@ -1361,9 +1362,18 @@ EOF
     !started { next }
     /^[[:space:]]*(::|REM |echo |pause|exit|set )/ { next }
     {
+      if (gf == 0 && $0 ~ /--name="GameFilter/) { skip_gf = 1; next }
+      if (skip_gf == 1) {
+        if ($0 ~ /^--new/) { skip_gf = 0 }
+        next
+      }
       gsub(/\^[[:space:]]*$/, "")
       gsub(/%YoutubeWSProfile%/, "")
       gsub(/%YoutubeWSOptions%/, "")
+      if (gf == 1) {
+        gsub(/%GameFilterTCP%/, "1024-2052,2054-2082,2084-2086,2088-2095,2097-8442,8444-65535")
+        gsub(/%GameFilterUDP%/, "1024-19293,19345-49999,50101-65535")
+      }
       if ($0 ~ /--lua-init=@"%LUA%blobs\.lua"/) next
       if ($0 ~ /--lua-init=@"%LUA%zapret-lib\.lua"/) next
       if ($0 ~ /--lua-init=@"%LUA%zapret-antidpi\.lua"/) next
