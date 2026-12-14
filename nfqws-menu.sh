@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.19-openwrt
+# Версия: 1.0.20-openwrt
 
-SCRIPT_VERSION="1.0.19-openwrt"
+SCRIPT_VERSION="1.0.20-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1266,18 +1266,14 @@ zapret2_sync_flowseal_assets() {
   info "Ресурсы Flowseal синхронизированы."
 }
 
-zapret2_select_flowseal_strategy() {
-  zapret2_is_installed || { error "Сначала установите zapret2 (пункт 1)."; return 1; }
-  command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
-
-  info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
-  local bat_list_file="${TMPDIR}/flowseal_bats.txt"
+_zapret2_fetch_bat_list() {
+  local out_file="$1"
   fetch_url "${FLOWSEAL_API}?ref=main" | \
     grep -oE '"name"[[:space:]]*:[[:space:]]*"general[^"]*\.bat"' | \
-    sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort > "$bat_list_file"
+    sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort > "$out_file"
 
-  if [ ! -s "$bat_list_file" ]; then
-    cat > "$bat_list_file" <<'EOF'
+  if [ ! -s "$out_file" ]; then
+    cat > "$out_file" <<'EOF'
 general.bat
 general (ALT).bat
 general (ALT2).bat
@@ -1304,45 +1300,18 @@ general (SIMPLE FAKE ALT).bat
 general (SIMPLE FAKE ALT2).bat
 EOF
   fi
+}
 
-  echo
-  printf '%s\n' "${BOLD}── Стратегии Flowseal (Windows → OpenWrt zapret2) ──${NC}"
-  local i=0 line map_file="${TMPDIR}/flowseal_map.txt"
-  : > "$map_file"
-  while IFS= read -r line || [ -n "$line" ]; do
-    [ -z "$line" ] && continue
-    i=$((i + 1))
-    printf '%d|%s\n' "$i" "$line" >> "$map_file"
-    printf "  %2d) %s\n" "$i" "$line"
-  done < "$bat_list_file"
-  echo "   0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  [ "${CHOICE:-0}" = "0" ] && return 0
-
-  local picked enc_name tmp_bat="${TMPDIR}/flowseal.bat"
-  picked=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}' "$map_file")
-  [ -z "$picked" ] && { warn "Неверный выбор."; return 1; }
-
-  enc_name=$(_z2_url_encode_name "$picked")
-  info "Скачивание ${picked}..."
-  if ! download_file "${FLOWSEAL_RAW}/${enc_name}" "$tmp_bat"; then
-    error "Не удалось скачать ${picked}."
-    return 1
-  fi
-  tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
-
-  local gf_tcp="" gf_udp="" gf_on=0
-  if confirm_no "Включить Game Filter (порты 1024-65535)?"; then
+# Применение скачанного Flowseal .bat к UCI zapret2
+# _zapret2_apply_flowseal_bat <tmp_bat> <tmp_blobs> <gf_on:0|1> [quiet:0|1]
+_zapret2_apply_flowseal_bat() {
+  local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}" quiet="${4:-0}"
+  local gf_tcp="" gf_udp=""
+  if [ "$gf_on" -eq 1 ]; then
     gf_tcp="1024-65535"
     gf_udp="1024-65535"
-    gf_on=1
   fi
 
-  # Скачаем lua/blobs.lua чтобы точно знать соответствие имя_блоба -> файл.bin
-  local tmp_blobs="${TMPDIR}/flowseal_blobs.lua"
-  download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
-
-  # Извлекаем порты
   local tcp_ports udp_ports
   tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
     sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
@@ -1351,13 +1320,11 @@ EOF
   [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
-  # Преобразуем аргументы winws2.exe в формат NFQWS2_OPT для OpenWrt
   local raw_opt="${TMPDIR}/flowseal_opt.txt"
   awk -v gf="$gf_on" '
     BEGIN { started = 0; skip_gf = 0 }
     /winws2\.exe/ {
       started = 1
-      # Берём всё после --wf-udp-out=... или %YoutubeWSOptions%
       sub(/^.*winws2\.exe[[:space:]]*/, "")
       gsub(/--wf-tcp-out=[^[:space:]]+/, "")
       gsub(/--wf-udp-out=[^[:space:]]+/, "")
@@ -1394,7 +1361,6 @@ EOF
       gsub(/%LISTS%ipset-exclude-user\.txt/, "/opt/zapret2/ipset/zapret-ip-user-exclude.txt")
       gsub(/%LISTS%/, "/opt/zapret2/ipset/")
       gsub(/%LUA%/, "/opt/zapret2/lua/")
-      # Убираем двойные кавычки в --name="A B" и --opt="path"
       while (match($0, /--name="[^"]*"/)) {
         s = substr($0, RSTART, RLENGTH)
         gsub(/"/, "", s)
@@ -1409,12 +1375,8 @@ EOF
 
   local body_opt
   body_opt=$(tr -d '\n' < "$raw_opt" | sed 's/  */ /g; s/^ //; s/ $//')
-  if [ -z "$body_opt" ]; then
-    error "Не удалось распарсить аргументы winws2.exe из ${picked}."
-    return 1
-  fi
+  [ -z "$body_opt" ] && return 1
 
-  # Определяем и скачиваем нужные blobs + формируем --blob=name:@/opt/zapret2/files/fake/file.bin
   local blob_args="" bname bfile fake_dir="/opt/zapret2/files/fake" list_dir="/opt/zapret2/ipset"
   mkdir -p "$fake_dir" "$list_dir"
   local used_blobs
@@ -1423,14 +1385,15 @@ EOF
     bfile=$(awk -F'"' -v k="$bname" '$0 ~ "^[[:space:]]*" k "[[:space:]]*=" {print $2; exit}' "$tmp_blobs" 2>/dev/null)
     if [ -n "$bfile" ]; then
       if [ ! -s "${fake_dir}/${bfile}" ]; then
-        info "Загрузка blob: ${bfile}"
-        download_file "${FLOWSEAL_RAW}/bin/${bfile}" "${fake_dir}/${bfile}" || warn "Не удалось скачать ${bfile}"
+        [ "$quiet" -eq 0 ] && info "Загрузка blob: ${bfile}"
+        download_file "${FLOWSEAL_RAW}/bin/${bfile}" "${fake_dir}/${bfile}" 2>/dev/null || {
+          [ "$quiet" -eq 0 ] && warn "Не удалось скачать ${bfile}"
+        }
       fi
       [ -s "${fake_dir}/${bfile}" ] && blob_args="${blob_args} --blob=${bname}:@${fake_dir}/${bfile}"
     fi
   done
 
-  # Докачиваем недостающие списки (с маппингом на имена LuCI zapret2)
   local used_lists lpath lname src_flowseal
   used_lists=$(printf '%s' "$body_opt" | grep -oE '/opt/zapret2/ipset/[^[:space:]]+\.txt' | sort -u)
   for lpath in $used_lists; do
@@ -1446,21 +1409,27 @@ EOF
           : > "$lpath"; continue ;;
         *) src_flowseal="$lname" ;;
       esac
-      info "Загрузка списка: ${src_flowseal} → ${lname}"
+      [ "$quiet" -eq 0 ] && info "Загрузка списка: ${src_flowseal} → ${lname}"
       download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || : > "$lpath"
     fi
   done
 
   if [ "$gf_on" -eq 1 ]; then
-    info "Game Filter включён: загрузка полного ipset-service.txt → cust4.txt (Custom file #4)..."
-    backup_file "${list_dir}/cust4.txt"
-    download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/cust4.txt" || warn "Не удалось скачать ipset-service.txt"
+    local c4_lines=0
+    [ -f "${list_dir}/cust4.txt" ] && c4_lines=$(wc -l < "${list_dir}/cust4.txt" 2>/dev/null || echo 0)
+    if [ "$quiet" -eq 0 ] || [ "$c4_lines" -lt 100 ]; then
+      [ "$quiet" -eq 0 ] && info "Game Filter включён: загрузка полного ipset-service.txt → cust4.txt (Custom file #4)..."
+      [ "$quiet" -eq 0 ] && backup_file "${list_dir}/cust4.txt"
+      download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/cust4.txt" 2>/dev/null || {
+        [ "$quiet" -eq 0 ] && warn "Не удалось скачать ipset-service.txt"
+      }
+    fi
   fi
 
   local final_opt="${blob_args# } ${body_opt}"
   final_opt=$(printf '%s' "$final_opt" | sed 's/^ //; s/ $//')
 
-  backup_file /etc/config/zapret2
+  [ "$quiet" -eq 0 ] && backup_file /etc/config/zapret2
   uci set "zapret2.config.NFQWS2_PORTS_TCP=${tcp_ports}"
   uci set "zapret2.config.NFQWS2_PORTS_UDP=${udp_ports}"
   uci set "zapret2.config.NFQWS2_OPT=${final_opt}"
@@ -1468,9 +1437,60 @@ EOF
 
   if [ -x /etc/init.d/zapret2 ]; then
     /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    return 0
+  fi
+  return 2
+}
+
+zapret2_select_flowseal_strategy() {
+  zapret2_is_installed || { error "Сначала установите zapret2 (пункт 1)."; return 1; }
+  command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
+
+  info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
+  local bat_list_file="${TMPDIR}/flowseal_bats.txt"
+  _zapret2_fetch_bat_list "$bat_list_file"
+
+  echo
+  printf '%s\n' "${BOLD}── Стратегии Flowseal (Windows → OpenWrt zapret2) ──${NC}"
+  local i=0 line map_file="${TMPDIR}/flowseal_map.txt"
+  : > "$map_file"
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -z "$line" ] && continue
+    i=$((i + 1))
+    printf '%d|%s\n' "$i" "$line" >> "$map_file"
+    printf "  %2d) %s\n" "$i" "$line"
+  done < "$bat_list_file"
+  echo "   0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  [ "${CHOICE:-0}" = "0" ] && return 0
+
+  local picked enc_name tmp_bat="${TMPDIR}/flowseal.bat"
+  picked=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}' "$map_file")
+  [ -z "$picked" ] && { warn "Неверный выбор."; return 1; }
+
+  enc_name=$(_z2_url_encode_name "$picked")
+  info "Скачивание ${picked}..."
+  if ! download_file "${FLOWSEAL_RAW}/${enc_name}" "$tmp_bat"; then
+    error "Не удалось скачать ${picked}."
+    return 1
+  fi
+  tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
+
+  local gf_on=0
+  confirm_no "Включить Game Filter (порты 1024-65535)?" && gf_on=1
+
+  local tmp_blobs="${TMPDIR}/flowseal_blobs.lua"
+  download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
+
+  _zapret2_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" 0
+  local rc=$?
+  if [ "$rc" -eq 0 ]; then
     info "Стратегия ${picked} адаптирована и применена в zapret2!"
-  else
+  elif [ "$rc" -eq 2 ]; then
     warn "UCI обновлён, но /etc/init.d/zapret2 не найден."
+  else
+    error "Не удалось распарсить аргументы winws2.exe из ${picked}."
+    return 1
   fi
 }
 
@@ -2439,6 +2459,20 @@ diag_quick_check() {
   refresh_nfqws_flags
   [ "$HAS_NFQWS1" -eq 1 ] && { nfqws_service_running 1 && info "nfqws (v1): запущен" || warn "nfqws (v1): остановлен"; }
   [ "$HAS_NFQWS2" -eq 1 ] && { nfqws_service_running 2 && info "nfqws2 (v2): запущен" || warn "nfqws2 (v2): остановлен"; }
+  if zapret2_is_installed; then
+    if pidof nfqws2 >/dev/null 2>&1 || /etc/init.d/zapret2 status 2>/dev/null | grep -qi "running"; then
+      info "zapret2 (nfqws2): запущен"
+    else
+      warn "zapret2 (nfqws2): остановлен"
+    fi
+  fi
+  if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
+    if pidof https-dns-proxy >/dev/null 2>&1; then
+      info "https-dns-proxy (DoH): запущен ($(doh_proxy_status))"
+    else
+      warn "https-dns-proxy (DoH): остановлен"
+    fi
+  fi
   if check_nfqueue_kmods; then
     info "Модули NFQUEUE: OK"
   else
@@ -2453,7 +2487,135 @@ diag_quick_check() {
   _diag_probe_url "GitHub" "https://github.com" || true
 }
 
+_diag_probe_yt_ds() {
+  local ok_yt=0 ok_ds=0
+  if command -v curl >/dev/null 2>&1; then
+    curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://www.youtube.com" 2>/dev/null && ok_yt=1
+    curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://discord.com" 2>/dev/null && ok_ds=1
+  else
+    _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
+    _http_get_stdout "https://discord.com" >/dev/null 2>&1 && ok_ds=1
+  fi
+  printf '%d %d\n' "$ok_yt" "$ok_ds"
+}
+
+_diag_bench_zapret2() {
+  command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
+  info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
+  local bat_list_file="${TMPDIR}/flowseal_bench_bats.txt"
+  _zapret2_fetch_bat_list "$bat_list_file"
+  [ ! -s "$bat_list_file" ] && { error "Список стратегий Flowseal пуст."; return 1; }
+
+  echo
+  warn "Автоподбор по очереди адаптирует каждую стратегию Flowseal (.bat), перезапустит zapret2 и проверит YouTube + Discord."
+  confirm_no "Начать автоподбор для zapret2?" || return 0
+
+  backup_file /etc/config/zapret2
+  local orig_tcp orig_udp orig_opt gf_on=0
+  orig_tcp=$(uci -q get zapret2.config.NFQWS2_PORTS_TCP 2>/dev/null || true)
+  orig_udp=$(uci -q get zapret2.config.NFQWS2_PORTS_UDP 2>/dev/null || true)
+  orig_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
+  printf '%s' "$orig_tcp" | grep -q '1024' && gf_on=1
+
+  local tmp_blobs="${TMPDIR}/flowseal_blobs.lua"
+  download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
+
+  local res_file="${TMPDIR}/bench_z2_results.txt"
+  : > "$res_file"
+
+  _bench_z2_restore() {
+    if [ -n "$orig_opt" ]; then
+      uci set "zapret2.config.NFQWS2_PORTS_TCP=${orig_tcp}" 2>/dev/null || true
+      uci set "zapret2.config.NFQWS2_PORTS_UDP=${orig_udp}" 2>/dev/null || true
+      uci set "zapret2.config.NFQWS2_OPT=${orig_opt}" 2>/dev/null || true
+      uci commit zapret2 2>/dev/null || true
+      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    fi
+  }
+  _bench_z2_trap() {
+    _bench_z2_restore
+    _cleanup_tmpdir
+    exit 130
+  }
+  trap '_bench_z2_trap' INT TERM HUP
+
+  local bat enc_name tmp_bat probe ok_yt ok_ds score best_score=-1 best_strat="" idx=0
+  while IFS= read -r bat || [ -n "$bat" ]; do
+    [ -z "$bat" ] && continue
+    idx=$((idx + 1))
+    enc_name=$(_z2_url_encode_name "$bat")
+    tmp_bat="${TMPDIR}/bench_z2_${idx}.bat"
+    printf '%s' "${CYAN}[*] Тест: ${bat} ... ${NC}"
+    if ! download_file "${FLOWSEAL_RAW}/${enc_name}" "$tmp_bat" 2>/dev/null; then
+      echo "${RED}download fail${NC}"
+      continue
+    fi
+    tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
+    if ! _zapret2_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" 1; then
+      echo "${YELLOW}parse fail${NC}"
+      continue
+    fi
+    sleep 2
+
+    probe=$(_diag_probe_yt_ds)
+    ok_yt=$(printf '%s' "$probe" | awk '{print $1}')
+    ok_ds=$(printf '%s' "$probe" | awk '{print $2}')
+    score=$((ok_yt + ok_ds))
+    printf "YT:%s DS:%s\n" "$ok_yt" "$ok_ds"
+    printf "%d|%s|%s|YT=%d DS=%d\n" "$score" "$bat" "$tmp_bat" "$ok_yt" "$ok_ds" >> "$res_file"
+    if [ "$score" -gt "$best_score" ]; then
+      best_score="$score"
+      best_strat="$bat"
+      best_bat="$tmp_bat"
+    fi
+  done < "$bat_list_file"
+
+  echo
+  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ]; then
+    printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (лучшая: ${best_strat}) ──${NC}"
+  else
+    printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (подходящая стратегия не найдена) ──${NC}"
+  fi
+  sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-34s %s\n", $2, $4}'
+  echo
+  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
+    _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || true
+    info "Применена стратегия zapret2: ${best_strat}"
+  else
+    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
+    _bench_z2_restore
+    info "Восстановлен исходный конфиг zapret2."
+  fi
+  trap '_cleanup_tmpdir' EXIT INT TERM HUP
+}
+
 diag_auto_benchmark() {
+  refresh_nfqws_flags
+  local has_nfqws=0 has_z2=0
+  [ "$HAS_NFQWS1" -eq 1 ] || [ "$HAS_NFQWS2" -eq 1 ] && has_nfqws=1
+  zapret2_is_installed && has_z2=1
+
+  if [ "$has_nfqws" -eq 0 ] && [ "$has_z2" -eq 0 ]; then
+    error "Не установлены ни nfqws/nfqws2, ни zapret2."
+    return 1
+  elif [ "$has_nfqws" -eq 0 ] && [ "$has_z2" -eq 1 ]; then
+    _diag_bench_zapret2
+    return $?
+  elif [ "$has_nfqws" -eq 1 ] && [ "$has_z2" -eq 1 ]; then
+    echo
+    printf '%s\n' "${BOLD}── Выберите движок для автоподбора ──${NC}"
+    echo "  1) NFQWS / NFQWS2 (nfqws-keenetic)"
+    echo "  2) zapret2 (стратегии Flowseal)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) ;;
+      2) _diag_bench_zapret2; return $? ;;
+      0|"") return 0 ;;
+      *) warn "Неверный выбор."; return 1 ;;
+    esac
+  fi
+
   pick_nfqws_ver || return 0
   local ver="$NFQWS_VER" conf init_s old_isp="" list s tmp_conf res_file had_rkn=0
   conf=$(nfqws_conf_path "$ver")
@@ -2486,7 +2648,7 @@ diag_auto_benchmark() {
   }
   trap '_bench_restore_trap' INT TERM HUP
 
-  local ok_yt ok_ds score best_score=-1 best_strat="" ipv6_val=0
+  local probe ok_yt ok_ds score best_score=-1 best_strat="" ipv6_val=0
   if [ -n "$old_isp" ] && iface_has_global_ipv6 "$old_isp"; then
     ipv6_val=1
   fi
@@ -2508,14 +2670,9 @@ diag_auto_benchmark() {
     service_restart "$init_s"
     sleep 2
 
-    ok_yt=0; ok_ds=0
-    if command -v curl >/dev/null 2>&1; then
-      curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://www.youtube.com" 2>/dev/null && ok_yt=1
-      curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://discord.com" 2>/dev/null && ok_ds=1
-    else
-      _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
-      _http_get_stdout "https://discord.com" >/dev/null 2>&1 && ok_ds=1
-    fi
+    probe=$(_diag_probe_yt_ds)
+    ok_yt=$(printf '%s' "$probe" | awk '{print $1}')
+    ok_ds=$(printf '%s' "$probe" | awk '{print $2}')
     score=$((ok_yt + ok_ds))
     printf "YT:%s DS:%s\n" "$ok_yt" "$ok_ds"
     printf "%d|%s|YT=%d DS=%d\n" "$score" "$s" "$ok_yt" "$ok_ds" >> "$res_file"
