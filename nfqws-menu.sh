@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.7-openwrt
+# Версия: 1.0.8-openwrt
 
-SCRIPT_VERSION="1.0.7-openwrt"
+SCRIPT_VERSION="1.0.8-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -143,8 +143,10 @@ ui_apply_lang() {
     LBL_M5="DoT/DoH Bypass in NFQWS"
     LBL_M6="Change active fake:blob"
     LBL_M7="Update hosts (/etc/hosts)"
-    LBL_M10="Game Filter (gaming ports 1024-65535)"
-    LBL_M13="Diagnostics & strategy auto-benchmark"
+    LBL_M10="Game Filter (1024-65535)"
+    LBL_M13="Check & auto-benchmark"
+    LBL_SEC_Z2="ZAPRET2 + LuCI (Dushnilin / Flowseal)"
+    LBL_M14="zapret2 + LuCI & Flowseal strategies"
     LBL_SEC_UTILS="UTILITIES"
     LBL_M8="warpscout (WARP endpoints / WG / AWG)"
     LBL_M9="TG WS Proxy (sTGWS / SOCKS5 / Rust / MTProto)"
@@ -171,8 +173,10 @@ ui_apply_lang() {
     LBL_M5="Обход блокировки DoT/DoH"
     LBL_M6="Смена активных fake:blob"
     LBL_M7="Обновление hosts (/etc/hosts)"
-    LBL_M10="Игровая стратегия (Game Filter 1024-65535)"
-    LBL_M13="Проверка и автоподбор стратегии"
+    LBL_M10="Game Filter (1024-65535)"
+    LBL_M13="Проверка и автоподбор"
+    LBL_SEC_Z2="ZAPRET2 + LuCI (Dushnilin / Flowseal)"
+    LBL_M14="zapret2 + LuCI и стратегии Flowseal"
     LBL_SEC_UTILS="УТИЛИТЫ"
     LBL_M8="warpscout (WARP эндпоинты / WG / AWG)"
     LBL_M9="TG WS Proxy (sTGWS / SOCKS5 / Rust / MTProto)"
@@ -646,7 +650,11 @@ nfqws_service_running() {
 pick_nfqws_ver() {
   refresh_nfqws_flags
   if [ "$HAS_NFQWS1" -eq 0 ] && [ "$HAS_NFQWS2" -eq 0 ]; then
-    warn "Ни nfqws-keenetic, ни nfqws2-keenetic не установлены."
+    if zapret2_is_installed; then
+      warn "У вас установлен zapret2 (пункт 14). Пункты 2..7, 10 относятся к nfqws-keenetic / nfqws2-keenetic."
+    else
+      warn "Ни nfqws-keenetic, ни nfqws2-keenetic не установлены."
+    fi
     if confirm_yes "Перейти к установке NFQWS / NFQWS2?"; then
       menu_install_nfqws
       refresh_nfqws_flags
@@ -1375,7 +1383,6 @@ menu_install_nfqws() {
     echo "  2) nfqws2-keenetic    (v2, рекомендуется)"
     echo "  3) nfqws-keenetic-web (веб-интерфейс :90)"
     echo "  4) https-dns-proxy    (DNS over HTTPS)"
-    echo "  5) zapret2 + LuCI     (Dushnilin/zapret2-openwrt)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1383,7 +1390,6 @@ menu_install_nfqws() {
       2) install_nfqws2 ;;
       3) install_web ;;
       4) menu_doh_proxy ;;
-      5) menu_zapret2 ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор." ;;
     esac
@@ -3581,22 +3587,17 @@ draw_menu() {
   fi
 
   show_installed
-  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_COMP}${NC}"
+  printf '%s\n' "${YELLOW}[::]  NFQWS / NFQWS2${NC}"
   printf "      1.  %s\n" "$LBL_M1"
-  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_STRAT}${NC}"
-  printf "      2.  %s\n" "$LBL_M2"
-  printf "      3.  %s\n" "$LBL_M3"
-  printf "      4.  %s\n" "$LBL_M4"
-  printf "      5.  %s\n" "$LBL_M5"
-  printf "      6.  %s\n" "$LBL_M6"
-  printf "      7.  %s\n" "$LBL_M7"
-  printf "      10. %s\n" "$LBL_M10"
-  printf "      13. %s\n" "$LBL_M13"
+  printf "      2.  %-24s  10. %s\n" "$LBL_M2" "$LBL_M10"
+  printf "      3.  %-24s  13. %s\n" "$LBL_M3" "$LBL_M13"
+  printf "      4.  %-24s  5.  %s\n" "$LBL_M4" "$LBL_M5"
+  printf "      6.  %-24s  7.  %s\n" "$LBL_M6" "$LBL_M7"
+  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_Z2}${NC}"
+  printf "      14. %s\n" "$LBL_M14"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
-  printf "      8.  %s\n" "$LBL_M8"
-  printf "      9.  %s\n" "$LBL_M9"
-  printf "      11. %s\n" "$LBL_M11"
-  printf "      12. %s\n" "$LBL_M12"
+  printf "      8.  %-24s  9.  %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
+  printf "      11. %-24s  12. %s\n" "dpi-detector" "AmneziaWG"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
   printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
@@ -3667,7 +3668,7 @@ dispatch_choice() {
   case "$1" in
     1|nfqws)         menu_install_nfqws ;;
     hdp|doh-proxy)   menu_doh_proxy ;;
-    z2|zapret2)      menu_zapret2 ;;
+    14|z2|zapret2)   menu_zapret2 ;;
     2|strategy)      menu_strategies ;;
     3|ipset)         menu_ipset ;;
     4|rkn)           menu_rkn ;;
@@ -3710,7 +3711,7 @@ while :; do
   rc=$?
   [ "$rc" -eq 2 ] && break
   case "$CHOICE" in
-    1|8|9|11|13|S|s|77|nfqws|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
+    1|8|9|11|13|14|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
     *) pause ;;
   esac
 done
