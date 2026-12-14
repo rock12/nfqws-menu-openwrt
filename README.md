@@ -60,6 +60,7 @@ mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://raw.gi
 ```sh
 menu              # интерактивное меню
 menu 1            # установка nfqws / nfqws2 / web
+menu hdp          # настройка DNS over HTTPS (https-dns-proxy, алиас: menu doh-proxy)
 menu 2            # выбор стратегии
 menu 10           # игровая стратегия (Game Filter), алиас: menu game
 menu 13           # проверка сайтов и автоподбор стратегии (алиас: menu diag)
@@ -68,6 +69,7 @@ menu tgws         # запуск TG WS Proxy (алиас: menu tg)
 menu dpi          # запуск dpi-detector (алиас: menu 11)
 menu awg          # установка AmneziaWG (алиас: menu 12)
 menu S            # сервисные утилиты (индекс, kmod NFQUEUE, FIX Flow Offloading, рестарт)
+menu 77           # смена языка интерфейса (RU / EN)
 menu help         # справка по всем командам
 ```
 

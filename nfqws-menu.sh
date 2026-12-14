@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.4-openwrt
+# Версия: 1.0.5-openwrt
 
-SCRIPT_VERSION="1.0.4-openwrt"
+SCRIPT_VERSION="1.0.5-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -441,6 +441,10 @@ github_alt_urls() {
       rest="${url#https://raw.githubusercontent.com/}"
       user="${rest%%/*}"; rest="${rest#*/}"
       repo="${rest%%/*}"; rest="${rest#*/}"
+      case "$rest" in
+        refs/heads/*) rest="${rest#refs/heads/}" ;;
+        refs/tags/*)  rest="${rest#refs/tags/}" ;;
+      esac
       branch="${rest%%/*}"; rel="${rest#*/}"
       printf '%s\n' \
         "$url" \
@@ -667,13 +671,23 @@ pick_nfqws_ver() {
 }
 
 backup_file() {
-  local f="$1" b old i=0
+  local f="$1" b old i=0 bdir prefix
   [ -f "$f" ] || return 0
-  b="${f}.bak.$(date +%Y%m%d%H%M%S)"
+  case "$f" in
+    /etc/config/*)
+      bdir="${MENU_DIR}/backups"
+      mkdir -p "$bdir" 2>/dev/null || true
+      prefix="${bdir}/$(basename "$f").bak."
+      ;;
+    *)
+      prefix="${f}.bak."
+      ;;
+  esac
+  b="${prefix}$(date +%Y%m%d%H%M%S)"
   if cp -f "$f" "$b"; then
     info "Бэкап: $b"
     # Оставляем не более 5 последних бэкапов
-    for old in $(ls -1t "${f}.bak."* 2>/dev/null); do
+    for old in $(ls -1t "${prefix}"* 2>/dev/null); do
       i=$((i + 1))
       [ "$i" -gt 5 ] && rm -f "$old" 2>/dev/null || true
     done
@@ -837,22 +851,24 @@ DOH_CONF_FILE="/etc/config/https-dns-proxy"
 
 doh_proxy_status() {
   [ -f "$DOH_CONF_FILE" ] || { echo ""; return; }
-  if grep -q "dns.comss.one" "$DOH_CONF_FILE"; then echo "Comss"
-  elif grep -q "xbox-dns.ru" "$DOH_CONF_FILE"; then echo "Xbox"
-  elif grep -q "5u35p8m9i7.cloudflare-gateway.com" "$DOH_CONF_FILE"; then echo "dns.malw.link (CloudFlare)"
-  elif grep -q "dns.malw.link" "$DOH_CONF_FILE"; then echo "dns.malw.link"
-  elif grep -q "dns.mafioznik.xyz" "$DOH_CONF_FILE"; then echo "dns.mafioznik.xyz"
-  elif grep -q "eu.geohide.ru" "$DOH_CONF_FILE"; then echo "GeoHide EU"
-  elif grep -q "us.geohide.ru" "$DOH_CONF_FILE"; then echo "GeoHide US"
-  elif grep -q "geohide.ru" "$DOH_CONF_FILE"; then echo "GeoHide RU"
-  elif grep -q "dns.dns-ai.ru" "$DOH_CONF_FILE"; then echo "dns.dns-ai.ru"
-  elif grep -q "dns.yo1nk.app" "$DOH_CONF_FILE"; then echo "XyZ DNS"
-  elif grep -q "cloudflare-dns.com" "$DOH_CONF_FILE" && grep -q "dns.google" "$DOH_CONF_FILE"; then echo "по умолчанию"
-  elif grep -q "cloudflare-dns.com" "$DOH_CONF_FILE"; then echo "Cloudflare"
-  elif grep -q "dns.quad9.net" "$DOH_CONF_FILE"; then echo "Quad 9"
-  elif grep -q "dns.google" "$DOH_CONF_FILE"; then echo "Google"
-  elif grep -q "dns.astracat.ru" "$DOH_CONF_FILE"; then echo "dns.astracat.ru"
-  elif grep -q "dns.nullsproxy.com" "$DOH_CONF_FILE"; then echo "dns.nullsproxy.com"
+  local active
+  active=$(grep -v '^[[:space:]]*#' "$DOH_CONF_FILE" 2>/dev/null)
+  if printf '%s\n' "$active" | grep -Fq "dns.comss.one"; then echo "Comss"
+  elif printf '%s\n' "$active" | grep -Fq "xbox-dns.ru"; then echo "Xbox"
+  elif printf '%s\n' "$active" | grep -Fq "5u35p8m9i7.cloudflare-gateway.com"; then echo "dns.malw.link (CloudFlare)"
+  elif printf '%s\n' "$active" | grep -Fq "dns.malw.link"; then echo "dns.malw.link"
+  elif printf '%s\n' "$active" | grep -Fq "dns.mafioznik.xyz"; then echo "dns.mafioznik.xyz"
+  elif printf '%s\n' "$active" | grep -Fq "eu.geohide.ru"; then echo "GeoHide EU"
+  elif printf '%s\n' "$active" | grep -Fq "us.geohide.ru"; then echo "GeoHide US"
+  elif printf '%s\n' "$active" | grep -Fq "geohide.ru"; then echo "GeoHide RU"
+  elif printf '%s\n' "$active" | grep -Fq "dns.dns-ai.ru"; then echo "dns.dns-ai.ru"
+  elif printf '%s\n' "$active" | grep -Fq "dns.yo1nk.app"; then echo "XyZ DNS"
+  elif printf '%s\n' "$active" | grep -Fq "cloudflare-dns.com" && printf '%s\n' "$active" | grep -Fq "dns.google"; then echo "по умолчанию"
+  elif printf '%s\n' "$active" | grep -Fq "cloudflare-dns.com"; then echo "Cloudflare"
+  elif printf '%s\n' "$active" | grep -Fq "dns.quad9.net"; then echo "Quad 9"
+  elif printf '%s\n' "$active" | grep -Fq "dns.google"; then echo "Google"
+  elif printf '%s\n' "$active" | grep -Fq "dns.astracat.ru"; then echo "dns.astracat.ru"
+  elif printf '%s\n' "$active" | grep -Fq "dns.nullsproxy.com"; then echo "dns.nullsproxy.com"
   else echo "установлен"
   fi
 }
@@ -864,7 +880,7 @@ doh_proxy_install_toggle() {
     /etc/init.d/https-dns-proxy stop >/dev/null 2>&1 || true
     /etc/init.d/https-dns-proxy disable >/dev/null 2>&1 || true
     pkg_remove https-dns-proxy luci-app-https-dns-proxy 2>/dev/null || true
-    rm -f "$DOH_CONF_FILE" /etc/init.d/https-dns-proxy
+    rm -f "$DOH_CONF_FILE" "${MENU_DIR}/backups/https-dns-proxy.bak."* /etc/init.d/https-dns-proxy 2>/dev/null || true
     if [ -f /etc/config/dhcp ]; then
       backup_file /etc/config/dhcp
       sed -i \
@@ -899,7 +915,7 @@ doh_proxy_install_toggle() {
 
 doh_proxy_apply() {
   local name="$1" block="$2"
-  if ! pkg_is_installed "https-dns-proxy" && [ ! -f "$DOH_CONF_FILE" ]; then
+  if ! pkg_is_installed "https-dns-proxy"; then
     warn "Сначала установите https-dns-proxy (пункт 1)."
     return 1
   fi
@@ -925,7 +941,6 @@ config main 'config'
 	option force_ip_family 'auto'
 EOF
   printf '%s\n' "$block" >> "$DOH_CONF_FILE"
-  /etc/init.d/https-dns-proxy reload >/dev/null 2>&1 || true
   /etc/init.d/https-dns-proxy restart >/dev/null 2>&1 || true
   /etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
   info "DNS over HTTPS настроен (${name})!"
@@ -940,9 +955,11 @@ doh_proxy_geohide_menu() {
   echo "  0) Отмена"
   read_menu "${LBL_PROMPT}" || return 0
   case "$CHOICE" in
-    1) doh_proxy_apply "GeoHide RU" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://geohide.ru/dns-query'\''')" ;;
-    2) doh_proxy_apply "GeoHide EU" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://eu.geohide.ru/dns-query'\''')" ;;
-    3) doh_proxy_apply "GeoHide US" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://us.geohide.ru/dns-query'\''')" ;;
+    1) doh_proxy_apply "GeoHide RU" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://geohide.ru/dns-query'\''')" ; pause ;;
+    2) doh_proxy_apply "GeoHide EU" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://eu.geohide.ru/dns-query'\''')" ; pause ;;
+    3) doh_proxy_apply "GeoHide US" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://us.geohide.ru/dns-query'\''')" ; pause ;;
+    0|00|"") return 0 ;;
+    *) warn "Неверный выбор."; pause ;;
   esac
 }
 
@@ -983,21 +1000,21 @@ menu_doh_proxy() {
     echo "   0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
-      1)  doh_proxy_install_toggle ;;
-      2)  doh_proxy_apply "Xbox" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://xbox-dns.ru/dns-query'\''')" ;;
-      3)  doh_proxy_apply "Comss.one" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.comss.one/dns-query'\''\n\toption bootstrap_dns '\''92.38.152.163,93.115.24.204,2a03:90c0:56::1a5,2a02:7b40:5eb0:e95d::1'\''')" ;;
-      4)  doh_proxy_apply "Google" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.google/dns-query'\''\n\toption bootstrap_dns '\''8.8.8.8,8.8.4.4,2001:4860:4860::8888,2001:4860:4860::8844'\''')" ;;
-      5)  doh_proxy_apply "Quad 9" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.quad9.net/dns-query'\''\n\toption bootstrap_dns '\''9.9.9.9,149.112.112.112,2620:fe::fe,2620:fe::9'\''')" ;;
-      6)  doh_proxy_apply "XyZ DNS" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.yo1nk.app/dns-query'\''')" ;;
+      1)  doh_proxy_install_toggle; pause ;;
+      2)  doh_proxy_apply "Xbox" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://xbox-dns.ru/dns-query'\''')" ; pause ;;
+      3)  doh_proxy_apply "Comss.one" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.comss.one/dns-query'\''\n\toption bootstrap_dns '\''92.38.152.163,93.115.24.204,2a03:90c0:56::1a5,2a02:7b40:5eb0:e95d::1'\''')" ; pause ;;
+      4)  doh_proxy_apply "Google" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.google/dns-query'\''\n\toption bootstrap_dns '\''8.8.8.8,8.8.4.4,2001:4860:4860::8888,2001:4860:4860::8844'\''')" ; pause ;;
+      5)  doh_proxy_apply "Quad 9" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.quad9.net/dns-query'\''\n\toption bootstrap_dns '\''9.9.9.9,149.112.112.112,2620:fe::fe,2620:fe::9'\''')" ; pause ;;
+      6)  doh_proxy_apply "XyZ DNS" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.yo1nk.app/dns-query'\''')" ; pause ;;
       7)  doh_proxy_geohide_menu ;;
-      8)  doh_proxy_apply "Cloudflare" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://cloudflare-dns.com/dns-query'\''\n\toption bootstrap_dns '\''1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001'\''')" ;;
-      9)  doh_proxy_apply "dns.dns-ai.ru" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.dns-ai.ru/dns-query'\''')" ;;
-      10) doh_proxy_apply "dns.malw.link" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.malw.link/dns-query'\''')" ;;
-      11) doh_proxy_apply "dns.astracat.ru" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.astracat.ru/dns-query'\''')" ;;
-      12) doh_proxy_apply "dns.mafioznik.xyz" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.mafioznik.xyz/dns-query'\''')" ;;
-      13) doh_proxy_apply "dns.malw.link (CloudFlare)" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://5u35p8m9i7.cloudflare-gateway.com/dns-query'\''')" ;;
-      14) doh_proxy_apply "dns.nullsproxy.com" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.nullsproxy.com/dns-query'\''')" ;;
-      15) doh_proxy_apply "по умолчанию" "$(printf '\nconfig https-dns-proxy\n\toption bootstrap_dns '\''1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001'\''\n\toption resolver_url '\''https://cloudflare-dns.com/dns-query'\''\n\toption listen_port '\''5053'\''\n\nconfig https-dns-proxy\n\toption bootstrap_dns '\''8.8.8.8,8.8.4.4,2001:4860:4860::8888,2001:4860:4860::8844'\''\n\toption resolver_url '\''https://dns.google/dns-query'\''\n\toption listen_port '\''5054'\''')" ;;
+      8)  doh_proxy_apply "Cloudflare" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://cloudflare-dns.com/dns-query'\''\n\toption bootstrap_dns '\''1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001'\''')" ; pause ;;
+      9)  doh_proxy_apply "dns.dns-ai.ru" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.dns-ai.ru/dns-query'\''')" ; pause ;;
+      10) doh_proxy_apply "dns.malw.link" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.malw.link/dns-query'\''')" ; pause ;;
+      11) doh_proxy_apply "dns.astracat.ru" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.astracat.ru/dns-query'\''')" ; pause ;;
+      12) doh_proxy_apply "dns.mafioznik.xyz" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.mafioznik.xyz/dns-query'\''')" ; pause ;;
+      13) doh_proxy_apply "dns.malw.link (CloudFlare)" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://5u35p8m9i7.cloudflare-gateway.com/dns-query'\''')" ; pause ;;
+      14) doh_proxy_apply "dns.nullsproxy.com" "$(printf '\nconfig https-dns-proxy\n\toption resolver_url '\''https://dns.nullsproxy.com/dns-query'\''')" ; pause ;;
+      15) doh_proxy_apply "по умолчанию" "$(printf '\nconfig https-dns-proxy\n\toption bootstrap_dns '\''1.1.1.1,1.0.0.1,2606:4700:4700::1111,2606:4700:4700::1001'\''\n\toption resolver_url '\''https://cloudflare-dns.com/dns-query'\''\n\toption listen_port '\''5053'\''\n\nconfig https-dns-proxy\n\toption bootstrap_dns '\''8.8.8.8,8.8.4.4,2001:4860:4860::8888,2001:4860:4860::8844'\''\n\toption resolver_url '\''https://dns.google/dns-query'\''\n\toption listen_port '\''5054'\''')" ; pause ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор." ;;
     esac
@@ -1511,7 +1528,9 @@ menu_doh_bypass() {
       adapt_conf_paths_openwrt "$tmp_f"
       backup_file "$conf"
       # Удаляем старый блок если есть и убираем хвостовые пустые строки
-      sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
+        sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      fi
       _trim_trailing_blank_lines "$conf"
       {
         [ -s "$conf" ] && echo ""
@@ -1524,7 +1543,9 @@ menu_doh_bypass() {
       ;;
     2)
       backup_file "$conf"
-      sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
+        sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+      fi
       _trim_trailing_blank_lines "$conf"
       info "Блок DoT/DoH удалён из $conf"
       service_restart "$init_s"
@@ -1683,7 +1704,9 @@ menu_hosts() {
 
   if [ "$want_del" -eq 1 ]; then
     backup_file /etc/hosts
-    sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+    if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+      sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+    fi
     /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
     info "Блок nfqws-menu удалён из /etc/hosts."
     return 0
@@ -1717,7 +1740,9 @@ menu_hosts() {
   fi
 
   backup_file /etc/hosts
-  sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+  if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+    sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+  fi
   {
     echo "# BEGIN nfqws-menu hosts"
     cat "$sel_file"
@@ -1749,7 +1774,9 @@ menu_gamefilter() {
   case "$CHOICE" in
     1)
       backup_file "$conf"
-      sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
+        sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      fi
       _trim_trailing_blank_lines "$conf"
       [ -s "$conf" ] && printf '\n' >> "$conf"
       cat >> "$conf" <<'EOF'
@@ -1782,7 +1809,9 @@ EOF
       ;;
     2)
       backup_file "$conf"
-      sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
+        sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+      fi
       _trim_trailing_blank_lines "$conf"
       service_restart "$init_s"
       info "Game Filter выключен, восстановлены порты из стратегии."
@@ -1841,9 +1870,10 @@ diag_quick_check() {
 
 diag_auto_benchmark() {
   pick_nfqws_ver || return 0
-  local ver="$NFQWS_VER" conf init_s old_isp="" list s tmp_conf res_file
+  local ver="$NFQWS_VER" conf init_s old_isp="" list s tmp_conf res_file had_rkn=0
   conf=$(nfqws_conf_path "$ver")
   init_s=$(nfqws_init_path "$ver")
+  [ -f "$conf" ] && grep -q "rkn.list" "$conf" 2>/dev/null && had_rkn=1
   [ -f "$conf" ] && old_isp=$(grep -E '^ISP_INTERFACE=' "$conf" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r"' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
   [ -z "$old_isp" ] && old_isp=$(detect_isp_interface)
 
@@ -1869,7 +1899,7 @@ diag_auto_benchmark() {
     _cleanup_tmpdir
     exit 130
   }
-  trap '_bench_restore_trap' INT TERM
+  trap '_bench_restore_trap' INT TERM HUP
 
   local ok_yt ok_ds score best_score=-1 best_strat="" ipv6_val=0
   if [ -n "$old_isp" ] && iface_has_global_ipv6 "$old_isp"; then
@@ -1922,6 +1952,17 @@ diag_auto_benchmark() {
     tmp_conf="${TMPDIR}/bench_${best_strat}"
     cp -f "$tmp_conf" "$conf"
     fix_isp_interface "$conf" "$old_isp"
+    if [ "$had_rkn" -eq 1 ]; then
+      local ldir rkn_p
+      ldir=$(nfqws_lists_dir "$ver")
+      rkn_p="${ldir}/rkn.list"
+      if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$conf" 2>/dev/null; then
+        if grep -qE '^MODE_LIST="' "$conf" 2>/dev/null; then
+          sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$conf" 2>/dev/null || true
+          grep -q "rkn.list" "$conf" 2>/dev/null && info "Восстановлена привязка rkn.list в MODE_LIST."
+        fi
+      fi
+    fi
     sync_blobs_and_lua_for_conf "$conf" "$ver"
     service_restart "$init_s"
     info "Применена стратегия: ${best_strat}"
@@ -1960,7 +2001,7 @@ WS_ACCOUNT_FILE="${WS_DATA_DIR}/warpscout-account.json"
 WS_SCAN_OUT="${WS_DATA_DIR}/warpscout-awg.list"
 WS_CONF_OUT="${WS_DATA_DIR}/warpscout-awg.conf"
 WS_JUNK_FILE="${WS_DATA_DIR}/warpscout-junk.env"
-WS_FIND_JUNK_LOG="/tmp/warpscout-find-junk.log"
+WS_FIND_JUNK_LOG="${TMPDIR}/warpscout-find-junk.log"
 WS_GITHUB_REPO="vernette/warpscout"
 WS_PIN_VERSION="0.19.0"
 
@@ -2005,6 +2046,7 @@ ws_do_install() {
   url="https://github.com/${WS_GITHUB_REPO}/releases/download/v${ver}/warpscout_${ver}_linux_${asset_arch}.tar.gz"
   info "Скачивание: $url"
   if ! download_file "$url" "$tgz"; then
+    rm -f "$tgz" 2>/dev/null || true
     error "Не удалось скачать архив warpscout."
     return 1
   fi
@@ -2012,16 +2054,19 @@ ws_do_install() {
   exdir="${TMPDIR}/ws-extract"
   rm -rf "$exdir" && mkdir -p "$exdir"
   if ! tar -xzf "$tgz" -C "$exdir" 2>/dev/null; then
+    rm -rf "$tgz" "$exdir" 2>/dev/null || true
     error "Ошибка распаковки tar.gz."
     return 1
   fi
   bin_found=$(find "$exdir" -type f -name 'warpscout' 2>/dev/null | head -1)
   if [ -z "$bin_found" ]; then
+    rm -rf "$tgz" "$exdir" 2>/dev/null || true
     error "Бинарник warpscout не найден в архиве."
     return 1
   fi
   cp -f "$bin_found" "$WS_BIN"
   chmod +x "$WS_BIN"
+  rm -rf "$tgz" "$exdir" 2>/dev/null || true
   info "warpscout $(ws_installed_version) установлен в $WS_BIN"
 }
 
@@ -2079,7 +2124,7 @@ ws_patch_conf_junk() {
       if (i1!="" && !si1)     { print "I1 = " i1; si1=1 }
     }
     { print }
-  ' "$conf" > "${conf}.tmp" && mv -f "${conf}.tmp" "$conf"
+  ' "$conf" > "${conf}.tmp" && mv -f "${conf}.tmp" "$conf" || { rm -f "${conf}.tmp" 2>/dev/null || true; return 1; }
 }
 
 ws_do_scan() {
@@ -2189,7 +2234,7 @@ ws_do_apply_uci() {
   i1=$(ws_conf_get "$WS_CONF_OUT" "I1")
 
   [ -z "$mtu" ] && mtu="1280"
-  if [ -z "$priv" ] || [ -z "$pub" ] || [ -z "$ep_host" ]; then
+  if [ -z "$priv" ] || [ -z "$pub" ] || [ -z "$addr" ] || [ -z "$ep_host" ] || [ -z "$ep_port" ]; then
     error "Не удалось разобрать $WS_CONF_OUT."
     return 1
   fi
@@ -2204,7 +2249,7 @@ ws_do_apply_uci() {
 
   echo "Существующие интерфейсы WireGuard / AmneziaWG в UCI:"
   local existing
-  existing=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.]*\)\.proto=['\"]\(wireguard\|amneziawg\)['\"].*/\1 (\2)/p")
+  existing=$(uci show network 2>/dev/null | sed -nE "s/^network\.([^.]*)\.proto=['\"](wireguard|amneziawg)['\"].*/\1 (\2)/p")
   if [ -n "$existing" ]; then
     printf '%s\n' "$existing" | sed 's/^/  - /'
   else
@@ -2217,6 +2262,12 @@ ws_do_apply_uci() {
     error "Недопустимое имя интерфейса: '$ifname' (допустимы только буквы, цифры и _)."
     return 1
   fi
+  case "$ifname" in
+    lan|wan|wan6|loopback)
+      error "Имя '$ifname' зарезервировано системой."
+      return 1
+      ;;
+  esac
   local peer_sec="${proto}_${ifname}" peer_name="${ifname}_peer"
 
   uci -q delete "network.${ifname}" || true
@@ -2364,11 +2415,11 @@ TG_RS_LATEST=""
 
 tg_gen_secret32() {
   if [ -r /dev/urandom ] && command -v hexdump >/dev/null 2>&1; then
-    head -c 16 /dev/urandom | hexdump -e '16/1 "%02x"'
+    dd if=/dev/urandom bs=16 count=1 2>/dev/null | hexdump -e '16/1 "%02x"'
   elif command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 16
   else
-    date +%s | md5sum | head -c 32
+    date +%s | md5sum | awk '{print substr($1,1,32)}'
   fi
 }
 
@@ -2397,6 +2448,7 @@ tg_refresh_latest() {
 tg_stgws_domain() { tgws status 2>/dev/null | sed -n 's/^[[:space:]]*домен:[[:space:]]*//p' | head -n1; }
 
 tg_install_stgws() {
+  check_free_space_kb 2048 || return 1
   info "Установка sTGWS..."
   local sh_tmp="${TMPDIR}/install-tgws.sh"
   if ! download_file "https://gitlab.com/xyzmean/brb/-/raw/main/install-tgws.sh" "$sh_tmp"; then
@@ -2463,6 +2515,7 @@ tg_menu_stgws() {
 }
 
 tg_install_go() {
+  check_free_space_kb 5120 || return 1
   tg_refresh_latest
   local arch_f url
   case "$ARCH" in
@@ -2506,6 +2559,7 @@ tg_delete_go() {
 }
 
 tg_install_rs() {
+  check_free_space_kb 5120 || return 1
   tg_refresh_latest
   local arch_f url tgz="${TMPDIR}/tg-rs.tar.gz" ex="${TMPDIR}/tg-rs" bin_f sec
   case "$ARCH" in
@@ -2518,13 +2572,14 @@ tg_install_rs() {
   esac
   url="https://github.com/valnesfjord/tg-ws-proxy-rs/releases/download/v${TG_RS_LATEST}/${arch_f}.tar.gz"
   info "Скачивание ${arch_f}.tar.gz (v${TG_RS_LATEST})..."
-  download_file "$url" "$tgz" || { error "Ошибка скачивания."; return 1; }
+  download_file "$url" "$tgz" || { rm -f "$tgz" 2>/dev/null || true; error "Ошибка скачивания."; return 1; }
   rm -rf "$ex" && mkdir -p "$ex"
-  tar -xzf "$tgz" -C "$ex" 2>/dev/null || { error "Ошибка распаковки."; return 1; }
+  tar -xzf "$tgz" -C "$ex" 2>/dev/null || { rm -rf "$tgz" "$ex" 2>/dev/null || true; error "Ошибка распаковки."; return 1; }
   bin_f=$(find "$ex" -type f -name 'tg-ws-proxy*' | head -1)
-  [ -z "$bin_f" ] && { error "Бинарник не найден в архиве."; return 1; }
+  [ -z "$bin_f" ] && { rm -rf "$tgz" "$ex" 2>/dev/null || true; error "Бинарник не найден в архиве."; return 1; }
   cp -f "$bin_f" "$TG_BIN_RS"
   chmod +x "$TG_BIN_RS"
+  rm -rf "$tgz" "$ex" 2>/dev/null || true
   echo "$TG_RS_LATEST" > "$TG_VER_RS_FILE"
   if [ ! -f "$TG_INIT_RS" ]; then
     sec=$(tg_gen_secret32)
@@ -2555,6 +2610,7 @@ tg_delete_rs() {
 }
 
 tg_install_mt() {
+  check_free_space_kb 5120 || return 1
   local go_suf raz url pkg_tmp arch_pkg
   arch_pkg=$(printf '%s' "${ARCH_RAW:-}" | tr -d ' \t\r\n')
   if [ -z "$arch_pkg" ] || [ "$ARCH_SOURCE" = "uname" ]; then
@@ -2834,7 +2890,8 @@ toggle_flow_offload_fix() {
 }
 
 menu_backup_all() {
-  local bak_file="${MENU_DIR}/backup-$(date +%Y%m%d-%H%M%S).tar.gz" bak_tmp items="" d
+  check_free_space_kb 2048 || return 1
+  local bak_file="${MENU_DIR}/backup-$(date +%Y%m%d-%H%M%S).tar.gz" bak_tmp items="" d old i=0
   bak_tmp="${bak_file}.tmp"
   for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang; do
     [ -e "$d" ] && items="${items} ${d}"
@@ -2846,6 +2903,10 @@ menu_backup_all() {
   # shellcheck disable=SC2086
   if tar -czf "$bak_tmp" $items 2>/dev/null && mv -f "$bak_tmp" "$bak_file"; then
     info "Бэкап создан: ${bak_file} ($(du -h "$bak_file" 2>/dev/null | awk '{print $1}'))"
+    for old in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
+      i=$((i + 1))
+      [ "$i" -gt 3 ] && rm -f "$old" 2>/dev/null || true
+    done
   else
     rm -f "$bak_tmp" 2>/dev/null || true
     error "Ошибка создания бэкапа."
@@ -2922,7 +2983,9 @@ menu_service() {
             pkg_is_installed "$p" && opkg upgrade "$p"
           done
         elif [ "$PKG_MGR" = "apk" ]; then
-          apk upgrade nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web 2>/dev/null || true
+          for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+            pkg_is_installed "$p" && apk upgrade "$p" 2>/dev/null || true
+          done
         fi
         ;;
       2)
@@ -3224,6 +3287,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
 
 Команды:
   1, nfqws       Установка NFQWS / NFQWS2 / Web
+  hdp, doh-proxy Настройка DNS over HTTPS (https-dns-proxy)
   2, strategy    Выбор стратегии
   3, ipset       Обновить IPSet List
   4, rkn         Загрузить rkn.list
@@ -3238,6 +3302,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   12, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
   S              Сервисные утилиты
   u, U           Обновить пакеты nfqws*
+  77             Смена языка интерфейса (RU / EN)
   88             Удаление пакетов
   99             Очистить кэш / инфо
   -h, help       Эта справка
