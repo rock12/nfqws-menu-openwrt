@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.11-openwrt
+# Версия: 1.0.12-openwrt
 
-SCRIPT_VERSION="1.0.11-openwrt"
+SCRIPT_VERSION="1.0.12-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1325,10 +1325,11 @@ EOF
   fi
   tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
 
-  local gf_tcp="" gf_udp=""
+  local gf_tcp="" gf_udp="" gf_on=0
   if confirm_no "Включить Game Filter (порты 1024-65535)?"; then
     gf_tcp="1024-65535"
     gf_udp="1024-65535"
+    gf_on=1
   fi
 
   # Скачаем lua/blobs.lua чтобы точно знать соответствие имя_блоба -> файл.bin
@@ -1433,6 +1434,12 @@ EOF
       download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || : > "$lpath"
     fi
   done
+
+  if [ "$gf_on" -eq 1 ]; then
+    info "Game Filter включён: загрузка полного ipset-service.txt → zapret-ip-user.txt..."
+    backup_file "${list_dir}/zapret-ip-user.txt"
+    download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/zapret-ip-user.txt" || warn "Не удалось скачать ipset-service.txt"
+  fi
 
   local final_opt="${blob_args# } ${body_opt}"
   final_opt=$(printf '%s' "$final_opt" | sed 's/^ //; s/ $//')
