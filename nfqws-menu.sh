@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.8-openwrt
+# Версия: 1.0.9-openwrt
 
-SCRIPT_VERSION="1.0.8-openwrt"
+SCRIPT_VERSION="1.0.9-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1056,11 +1056,22 @@ menu_doh_proxy() {
 # ---------------------------------------------------------------------------
 # 1.5. zapret2 + LuCI (Dushnilin/zapret2-openwrt)
 # ---------------------------------------------------------------------------
-ZAPRET2_INSTALL_URL="https://raw.githubusercontent.com/Dushnilin/zapret2-openwrt/zap1/install.sh"
-ZAPRET2_UNINSTALL_URL="https://raw.githubusercontent.com/Dushnilin/zapret2-openwrt/zap1/uninstall.sh"
+ZAPRET2_REL_BASE="https://github.com/Dushnilin/zapret2-openwrt/releases/latest/download"
 
 zapret2_is_installed() {
   pkg_is_installed "zapret2" || [ -x /etc/init.d/zapret2 ] || [ -d /opt/zapret2 ]
+}
+
+_zapret2_owrt_arch() {
+  local a=""
+  if [ -f /etc/os-release ]; then
+    a=$(sed -n "s/^OPENWRT_ARCH=['\"]\?\([^'\"]*\)['\"]\?.*/\1/p" /etc/os-release 2>/dev/null | head -1)
+  fi
+  if [ -z "$a" ] && [ -f /etc/openwrt_release ]; then
+    a=$(sed -n "s/^DISTRIB_ARCH=['\"]\?\([^'\"]*\)['\"]\?.*/\1/p" /etc/openwrt_release 2>/dev/null | head -1)
+  fi
+  [ -z "$a" ] && a="${ARCH_RAW:-}"
+  echo "$a"
 }
 
 zapret2_install() {
@@ -1078,40 +1089,83 @@ zapret2_install() {
     fi
   fi
 
-  local tmp_z2="${TMPDIR}/zapret2-install.sh"
-  info "Загрузка установщика Dushnilin/zapret2-openwrt..."
-  if ! download_file "$ZAPRET2_INSTALL_URL" "$tmp_z2"; then
-    error "Не удалось скачать ${ZAPRET2_INSTALL_URL}"
+  local owrt_arch ext tmp_z2 tmp_luci key_ok=0
+  owrt_arch=$(_zapret2_owrt_arch)
+  if [ -z "$owrt_arch" ]; then
+    error "Не удалось определить архитектуру OpenWrt (OPENWRT_ARCH)."
     return 1
   fi
-  tr -d '\r' < "$tmp_z2" > "${tmp_z2}.lf" && mv -f "${tmp_z2}.lf" "$tmp_z2"
-  if [ -c /dev/tty ]; then
-    sh "$tmp_z2" </dev/tty
+
+  if [ "$PKG_MGR" = "apk" ]; then
+    ext="apk"
+    mkdir -p /etc/apk/keys
+    info "Загрузка публичного ключа zapret2-dushnilin.pub..."
+    if download_file "${ZAPRET2_REL_BASE}/zapret2-dushnilin.pub" "/etc/apk/keys/zapret2-dushnilin.pub"; then
+      key_ok=1
+    else
+      warn "Не удалось скачать ключ — установка будет с --allow-untrusted."
+    fi
   else
-    sh "$tmp_z2"
+    ext="ipk"
   fi
-  rm -f "$tmp_z2"
+
+  tmp_z2="${TMPDIR}/zapret2.${ext}"
+  tmp_luci="${TMPDIR}/luci-app-zapret2.${ext}"
+
+  info "Обновление индекса пакетов (${PKG_MGR})..."
+  pkg_update || true
+
+  info "Скачивание zapret2_${owrt_arch}.${ext}..."
+  if ! download_file "${ZAPRET2_REL_BASE}/zapret2_${owrt_arch}.${ext}" "$tmp_z2"; then
+    error "Не удалось скачать zapret2_${owrt_arch}.${ext}"
+    return 1
+  fi
+
+  info "Скачивание luci-app-zapret2.${ext}..."
+  if ! download_file "${ZAPRET2_REL_BASE}/luci-app-zapret2.${ext}" "$tmp_luci"; then
+    warn "Не удалось скачать luci-app-zapret2.${ext} (устанавливаем только zapret2)."
+    tmp_luci=""
+  fi
+
+  info "Установка пакетов zapret2..."
+  if [ "$PKG_MGR" = "apk" ]; then
+    if [ "$key_ok" -eq 1 ]; then
+      apk add $tmp_z2 $tmp_luci || apk add --allow-untrusted $tmp_z2 $tmp_luci
+    else
+      apk add --allow-untrusted $tmp_z2 $tmp_luci
+    fi
+  else
+    opkg_kill_others
+    opkg install $tmp_z2 $tmp_luci
+  fi
+  local rc=$?
+  rm -f "$tmp_z2" "$tmp_luci" 2>/dev/null || true
+
+  if [ "$rc" -ne 0 ]; then
+    error "Ошибка установки zapret2."
+    return 1
+  fi
+
+  if [ -x /etc/init.d/zapret2 ]; then
+    /etc/init.d/zapret2 enable 2>/dev/null || true
+    /etc/init.d/zapret2 restart 2>/dev/null || true
+  fi
+  info "zapret2 + LuCI установлен!"
 }
 
 zapret2_uninstall() {
   confirm_no "Удалить zapret2-openwrt и все его компоненты?" || return 0
-  local tmp_z2u="${TMPDIR}/zapret2-uninstall.sh"
-  if download_file "$ZAPRET2_UNINSTALL_URL" "$tmp_z2u"; then
-    tr -d '\r' < "$tmp_z2u" > "${tmp_z2u}.lf" && mv -f "${tmp_z2u}.lf" "$tmp_z2u"
-    if [ -c /dev/tty ]; then
-      sh "$tmp_z2u" </dev/tty
-    else
-      sh "$tmp_z2u"
-    fi
-    rm -f "$tmp_z2u"
-  else
-    warn "Не удалось скачать uninstall.sh — выполняем базовую очистку..."
-    /etc/init.d/zapret2 stop 2>/dev/null || true
-    /etc/init.d/zapret2 disable 2>/dev/null || true
-    pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
-    rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
-    info "zapret2 удалён."
+  info "Остановка и удаление zapret2..."
+  /etc/init.d/zapret2 stop 2>/dev/null || true
+  /etc/init.d/zapret2 disable 2>/dev/null || true
+  killall -9 nfqws2 2>/dev/null || true
+  nft delete table inet zapret2 2>/dev/null || true
+  pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
+  rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+  if confirm_no "Удалить также конфиг /etc/config/zapret2?"; then
+    rm -f /etc/config/zapret2 2>/dev/null || true
   fi
+  info "zapret2 удалён."
 }
 
 menu_zapret2() {
@@ -3589,10 +3643,14 @@ draw_menu() {
   show_installed
   printf '%s\n' "${YELLOW}[::]  NFQWS / NFQWS2${NC}"
   printf "      1.  %s\n" "$LBL_M1"
-  printf "      2.  %-24s  10. %s\n" "$LBL_M2" "$LBL_M10"
-  printf "      3.  %-24s  13. %s\n" "$LBL_M3" "$LBL_M13"
-  printf "      4.  %-24s  5.  %s\n" "$LBL_M4" "$LBL_M5"
-  printf "      6.  %-24s  7.  %s\n" "$LBL_M6" "$LBL_M7"
+  printf "      2.  %s\n" "$LBL_M2"
+  printf "      3.  %s\n" "$LBL_M3"
+  printf "      4.  %s\n" "$LBL_M4"
+  printf "      5.  %s\n" "$LBL_M5"
+  printf "      6.  %s\n" "$LBL_M6"
+  printf "      7.  %s\n" "$LBL_M7"
+  printf "      10. %s\n" "$LBL_M10"
+  printf "      13. %s\n" "$LBL_M13"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_Z2}${NC}"
   printf "      14. %s\n" "$LBL_M14"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
