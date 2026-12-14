@@ -2721,8 +2721,8 @@ menu_diag() {
   while :; do
     echo
     printf '%s\n' "${BOLD}── ${LBL_M13} ──${NC}"
-    echo "  1) Быстрая проверка сайтов и службы nfqws"
-    echo "  2) Автоподбор стратегии (бенчмарк)"
+    echo "  1) Быстрая проверка сайтов и служб (nfqws / zapret2 / DoH)"
+    echo "  2) Автоподбор стратегии (бенчмарк nfqws / zapret2)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
