@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.5-openwrt
+# Версия: 1.0.6-openwrt
 
-SCRIPT_VERSION="1.0.5-openwrt"
+SCRIPT_VERSION="1.0.6-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -767,6 +767,18 @@ ask_web_install() {
 install_nfqws1() {
   check_free_space_kb 2048 || return 1
   info "Установка nfqws-keenetic (v1) для OpenWrt..."
+  if [ -d /opt/zapret2 ] || pkg_is_installed "zapret2"; then
+    warn "Обнаружен zapret2-openwrt. Он конфликтует с nfqws-keenetic."
+    if confirm_no "Остановить и удалить zapret2-openwrt перед установкой?"; then
+      /etc/init.d/zapret2 stop 2>/dev/null || true
+      /etc/init.d/zapret2 disable 2>/dev/null || true
+      pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
+      rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+    else
+      warn "Установка отменена."
+      return 1
+    fi
+  fi
   if pkg_is_installed "nfqws2-keenetic"; then
     warn "Обнаружен nfqws2-keenetic. Пакеты конфликтуют."
     if confirm_no "Удалить nfqws2-keenetic (и веб-интерфейс) перед установкой nfqws-keenetic?"; then
@@ -798,6 +810,18 @@ install_nfqws1() {
 install_nfqws2() {
   check_free_space_kb 3072 || return 1
   info "Установка nfqws2-keenetic (v2) для OpenWrt..."
+  if [ -d /opt/zapret2 ] || pkg_is_installed "zapret2"; then
+    warn "Обнаружен zapret2-openwrt. Он конфликтует с nfqws2-keenetic."
+    if confirm_no "Остановить и удалить zapret2-openwrt перед установкой?"; then
+      /etc/init.d/zapret2 stop 2>/dev/null || true
+      /etc/init.d/zapret2 disable 2>/dev/null || true
+      pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
+      rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+    else
+      warn "Установка отменена."
+      return 1
+    fi
+  fi
   if pkg_is_installed "nfqws-keenetic"; then
     warn "Обнаружен nfqws-keenetic. Пакеты конфликтуют."
     if confirm_no "Удалить nfqws-keenetic (и веб-интерфейс) перед установкой nfqws2-keenetic?"; then
@@ -1021,6 +1045,97 @@ menu_doh_proxy() {
   done
 }
 
+# ---------------------------------------------------------------------------
+# 1.5. zapret2 + LuCI (Dushnilin/zapret2-openwrt)
+# ---------------------------------------------------------------------------
+ZAPRET2_INSTALL_URL="https://raw.githubusercontent.com/Dushnilin/zapret2-openwrt/zap1/install.sh"
+ZAPRET2_UNINSTALL_URL="https://raw.githubusercontent.com/Dushnilin/zapret2-openwrt/zap1/uninstall.sh"
+
+zapret2_is_installed() {
+  pkg_is_installed "zapret2" || [ -x /etc/init.d/zapret2 ] || [ -d /opt/zapret2 ]
+}
+
+zapret2_install() {
+  check_free_space_kb 6144 || return 1
+  if pkg_is_installed "nfqws-keenetic" || pkg_is_installed "nfqws2-keenetic"; then
+    warn "Обнаружен nfqws-keenetic / nfqws2-keenetic. Он конфликтует с zapret2."
+    if confirm_no "Удалить nfqws*-keenetic (и веб-интерфейс) перед установкой zapret2?"; then
+      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
+      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
+      /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
+      pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
+    else
+      warn "Установка zapret2 отменена."
+      return 1
+    fi
+  fi
+
+  local tmp_z2="${TMPDIR}/zapret2-install.sh"
+  info "Загрузка установщика Dushnilin/zapret2-openwrt..."
+  if ! download_file "$ZAPRET2_INSTALL_URL" "$tmp_z2"; then
+    error "Не удалось скачать ${ZAPRET2_INSTALL_URL}"
+    return 1
+  fi
+  tr -d '\r' < "$tmp_z2" > "${tmp_z2}.lf" && mv -f "${tmp_z2}.lf" "$tmp_z2"
+  if [ -c /dev/tty ]; then
+    sh "$tmp_z2" </dev/tty
+  else
+    sh "$tmp_z2"
+  fi
+  rm -f "$tmp_z2"
+}
+
+zapret2_uninstall() {
+  confirm_no "Удалить zapret2-openwrt и все его компоненты?" || return 0
+  local tmp_z2u="${TMPDIR}/zapret2-uninstall.sh"
+  if download_file "$ZAPRET2_UNINSTALL_URL" "$tmp_z2u"; then
+    tr -d '\r' < "$tmp_z2u" > "${tmp_z2u}.lf" && mv -f "${tmp_z2u}.lf" "$tmp_z2u"
+    if [ -c /dev/tty ]; then
+      sh "$tmp_z2u" </dev/tty
+    else
+      sh "$tmp_z2u"
+    fi
+    rm -f "$tmp_z2u"
+  else
+    warn "Не удалось скачать uninstall.sh — выполняем базовую очистку..."
+    /etc/init.d/zapret2 stop 2>/dev/null || true
+    /etc/init.d/zapret2 disable 2>/dev/null || true
+    pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
+    rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+    info "zapret2 удалён."
+  fi
+}
+
+menu_zapret2() {
+  local st v
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── zapret2 + LuCI (Dushnilin/zapret2-openwrt) ──${NC}"
+    if zapret2_is_installed; then
+      v=$(pkg_version "zapret2")
+      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1 && st="${GREEN}запущен${NC}" || st="${DIM}остановлен${NC}"
+      printf "  Статус: %s (%s) — %s\n" "${GREEN}установлен${NC}" "${v:-?}" "$st"
+    else
+      printf "  Статус: %s\n" "${DIM}не установлен${NC}"
+    fi
+    echo
+    echo "  1) Установить / переустановить zapret2 + LuCI"
+    echo "  2) Запустить / перезапустить zapret2"
+    echo "  3) Остановить zapret2"
+    echo "  4) Удалить zapret2 + LuCI"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) zapret2_install; pause ;;
+      2) [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart && info "zapret2 перезапущен" || error "Служба zapret2 не найдена"; pause ;;
+      3) [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 stop && info "zapret2 остановлен" || error "Служба zapret2 не найдена"; pause ;;
+      4) zapret2_uninstall; pause ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
 menu_install_nfqws() {
   while :; do
     echo
@@ -1029,6 +1144,7 @@ menu_install_nfqws() {
     echo "  2) nfqws2-keenetic    (v2, рекомендуется)"
     echo "  3) nfqws-keenetic-web (веб-интерфейс :90)"
     echo "  4) https-dns-proxy    (DNS over HTTPS)"
+    echo "  5) zapret2 + LuCI     (Dushnilin/zapret2-openwrt)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1036,6 +1152,7 @@ menu_install_nfqws() {
       2) install_nfqws2 ;;
       3) install_web ;;
       4) menu_doh_proxy ;;
+      5) menu_zapret2 ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор." ;;
     esac
@@ -3169,6 +3286,12 @@ show_installed() {
     printf "  %-22s %s %s\n" "https-dns-proxy" "${CYAN}${v:-installed}${NC}" "$st"
     any=1
   fi
+  if zapret2_is_installed; then
+    v=$(pkg_version "zapret2")
+    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    printf "  %-22s %s %s\n" "zapret2 (LuCI)" "${CYAN}${v:-installed}${NC}" "$st"
+    any=1
+  fi
   if [ -x /usr/bin/warpscout ]; then
     v=$(/usr/bin/warpscout --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
     printf "  %-22s %s\n" "warpscout" "${CYAN}${v:-installed}${NC}"
@@ -3313,6 +3436,7 @@ dispatch_choice() {
   case "$1" in
     1|nfqws)         menu_install_nfqws ;;
     hdp|doh-proxy)   menu_doh_proxy ;;
+    z2|zapret2)      menu_zapret2 ;;
     2|strategy)      menu_strategies ;;
     3|ipset)         menu_ipset ;;
     4|rkn)           menu_rkn ;;

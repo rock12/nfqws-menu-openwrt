@@ -4,7 +4,7 @@
 
 ## Возможности
 
-- **Установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)**
+- **Установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`), `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`) и `zapret2 + LuCI` ([Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt))**
 - **Стратегии и списки:**
   - Выбор любой из 51 стратегии `nfqws1` / `nfqws2` с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
   - Обновление `ipset.list` (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
@@ -94,6 +94,7 @@ menu help         # справка по всем командам
 - **rndnaame** — [nfqws-menu](https://github.com/rndnaame/nfqws-menu) (оригинальное меню, база стратегий, списков, `blobs` и `hosts`)
 - **nfqws** — [nfqws-keenetic](https://github.com/nfqws/nfqws-keenetic), [nfqws2-keenetic](https://github.com/nfqws/nfqws2-keenetic), [nfqws-keenetic-web](https://github.com/nfqws/nfqws-keenetic-web) (пакеты `nfqws`/`nfqws2` и веб-панель для OpenWrt)
 - **bol-van** — [zapret](https://github.com/bol-van/zapret) (движок `nfqws` / `nfqws2`)
+- **Dushnilin** — [zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`zapret2` + `luci-app-zapret2` для OpenWrt)
 - **Flowseal** — [zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) (стратегии и `ipset-service.txt`)
 - **StressOzz** — [Zapret-Manager](https://github.com/StressOzz/Zapret-Manager) (логика меню `TG WS Proxy` и FIX для Flow Offloading в `firewall4`)
 - **vernette** — [warpscout](https://github.com/vernette/warpscout) (сканер эндпоинтов и параметров AmneziaWG для Cloudflare WARP)
