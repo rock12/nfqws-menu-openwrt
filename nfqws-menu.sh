@@ -3707,38 +3707,40 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   5, doh         Обход блокировки DoT/DoH
   6, blob        Смена активных fake:blob
   7, hosts       Обновление /etc/hosts
-  10, game       Игровая стратегия (Game Filter)
-  13, diag       Проверка и автоподбор стратегии (алиас: test)
-  8, warpscout   Запуск warpscout (алиас: warp)
-  9, tgws        Запуск TG WS Proxy (алиас: tg)
-  11, dpi        Запуск dpi-detector (алиас: dpi-detector)
-  12, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
+  8, game        Игровая стратегия (Game Filter)
+  9, diag        Проверка и автоподбор стратегии (алиас: test)
+  10, zapret2    Меню zapret2 + LuCI и стратегии Flowseal (алиас: z2)
+  11, warpscout  Запуск warpscout (алиас: warp)
+  12, tgws       Запуск TG WS Proxy (алиас: tg)
+  13, dpi        Запуск dpi-detector (алиас: dpi-detector)
+  14, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
+  hdp, doh-proxy Меню https-dns-proxy (DNS over HTTPS)
   S              Сервисные утилиты
-  u, U           Обновить пакеты nfqws*
+  u, U           Обновить пакеты
   77             Смена языка интерфейса (RU / EN)
   88             Удаление пакетов
-  99             Очистить кэш / инфо
+  99             Очистить кэш / обновить скрипт
   -h, help       Эта справка
 EOF
 }
 
 dispatch_choice() {
   case "$1" in
-    1|nfqws)         menu_install_nfqws ;;
-    hdp|doh-proxy)   menu_doh_proxy ;;
-    14|z2|zapret2)   menu_zapret2 ;;
-    2|strategy)      menu_strategies ;;
-    3|ipset)         menu_ipset ;;
-    4|rkn)           menu_rkn ;;
-    5|doh)           menu_doh_bypass ;;
-    6|blob)          menu_blobs ;;
-    7|hosts)         menu_hosts ;;
-    10|game|gamefilter) menu_gamefilter ;;
-    13|diag|test)       menu_diag ;;
-    8|warpscout|warp) run_warpscout ;;
-    9|tgws|tg)       run_tgws ;;
-    11|dpi|dpi-detector) run_dpi_detector ;;
-    12|awg)          run_awg_install ;;
+    1|nfqws)             menu_install_nfqws ;;
+    hdp|doh-proxy)       menu_doh_proxy ;;
+    2|strategy)          menu_strategies ;;
+    3|ipset)             menu_ipset ;;
+    4|rkn)               menu_rkn ;;
+    5|doh)               menu_doh_bypass ;;
+    6|blob)              menu_blobs ;;
+    7|hosts)             menu_hosts ;;
+    8|game|gamefilter)   menu_gamefilter ;;
+    9|diag|test)         menu_diag ;;
+    10|z2|zapret2)       menu_zapret2 ;;
+    11|warpscout|warp)   run_warpscout ;;
+    12|tgws|tg)          run_tgws ;;
+    13|dpi|dpi-detector) run_dpi_detector ;;
+    14|awg)              run_awg_install ;;
     S|s)             menu_service ;;
     77)              menu_change_language ;;
     88)              menu_remove ;;
