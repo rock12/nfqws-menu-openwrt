@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.13-openwrt
+# Версия: 1.0.14-openwrt
 
-SCRIPT_VERSION="1.0.13-openwrt"
+SCRIPT_VERSION="1.0.14-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1234,9 +1234,9 @@ zapret2_sync_flowseal_assets() {
     [ -f "${list_dir}/${dst}" ] && backup_file "${list_dir}/${dst}"
     download_file "${FLOWSEAL_RAW}/lists/${src}" "${list_dir}/${dst}" && info "  ${src} → ${dst}" || warn "  пропуск ${src}"
   done
-  [ -f "${list_dir}/zapret-ip-user.txt" ] && backup_file "${list_dir}/zapret-ip-user.txt"
-  download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/zapret-ip-user.txt" && info "  .service/ipset-service.txt → zapret-ip-user.txt" || warn "  пропуск ipset-service.txt"
-  for dst in cust1.txt cust2.txt zapret-ip-user-exclude.txt; do
+  [ -f "${list_dir}/cust4.txt" ] && backup_file "${list_dir}/cust4.txt"
+  download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/cust4.txt" && info "  .service/ipset-service.txt → cust4.txt (Custom file #4)" || warn "  пропуск ipset-service.txt"
+  for dst in cust1.txt cust2.txt zapret-ip-user.txt zapret-ip-user-exclude.txt; do
     [ -f "${list_dir}/${dst}" ] || : > "${list_dir}/${dst}"
   done
 
@@ -1382,7 +1382,8 @@ EOF
       gsub(/%LISTS%list-general\.txt/, "/opt/zapret2/ipset/zapret-hosts-user.txt")
       gsub(/%LISTS%list-exclude\.txt/, "/opt/zapret2/ipset/zapret-hosts-user-exclude.txt")
       gsub(/%LISTS%ipset-exclude\.txt/, "/opt/zapret2/ipset/zapret-ip-exclude.txt")
-      gsub(/%LISTS%ipset-all\.txt/, "/opt/zapret2/ipset/zapret-ip-user.txt")
+      gsub(/--ipset="?%LISTS%ipset-all\.txt"?/, "--ipset=/opt/zapret2/ipset/cust4.txt --ipset=/opt/zapret2/ipset/zapret-ip-user.txt")
+      gsub(/%LISTS%ipset-all\.txt/, "/opt/zapret2/ipset/cust4.txt")
       gsub(/%LISTS%list-general-user\.txt/, "/opt/zapret2/ipset/cust1.txt")
       gsub(/%LISTS%list-exclude-user\.txt/, "/opt/zapret2/ipset/cust2.txt")
       gsub(/%LISTS%ipset-exclude-user\.txt/, "/opt/zapret2/ipset/zapret-ip-user-exclude.txt")
@@ -1435,8 +1436,8 @@ EOF
         zapret-hosts-user.txt)         src_flowseal="list-general.txt" ;;
         zapret-hosts-user-exclude.txt) src_flowseal="list-exclude.txt" ;;
         zapret-ip-exclude.txt)         src_flowseal="ipset-exclude.txt" ;;
-        zapret-ip-user.txt)            src_flowseal="ipset-all.txt" ;;
-        cust1.txt|cust2.txt|zapret-ip-user-exclude.txt|*-user.txt)
+        cust4.txt)                     src_flowseal="ipset-all.txt" ;;
+        cust1.txt|cust2.txt|zapret-ip-user.txt|zapret-ip-user-exclude.txt|*-user.txt)
           : > "$lpath"; continue ;;
         *) src_flowseal="$lname" ;;
       esac
@@ -1446,9 +1447,9 @@ EOF
   done
 
   if [ "$gf_on" -eq 1 ]; then
-    info "Game Filter включён: загрузка полного ipset-service.txt → zapret-ip-user.txt..."
-    backup_file "${list_dir}/zapret-ip-user.txt"
-    download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/zapret-ip-user.txt" || warn "Не удалось скачать ipset-service.txt"
+    info "Game Filter включён: загрузка полного ipset-service.txt → cust4.txt (Custom file #4)..."
+    backup_file "${list_dir}/cust4.txt"
+    download_file "${FLOWSEAL_RAW}/.service/ipset-service.txt" "${list_dir}/cust4.txt" || warn "Не удалось скачать ipset-service.txt"
   fi
 
   local final_opt="${blob_args# } ${body_opt}"
