@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.9-openwrt
+# Версия: 1.0.10-openwrt
 
-SCRIPT_VERSION="1.0.9-openwrt"
+SCRIPT_VERSION="1.0.10-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3649,13 +3649,13 @@ draw_menu() {
   printf "      5.  %s\n" "$LBL_M5"
   printf "      6.  %s\n" "$LBL_M6"
   printf "      7.  %s\n" "$LBL_M7"
-  printf "      10. %s\n" "$LBL_M10"
-  printf "      13. %s\n" "$LBL_M13"
+  printf "      8.  %s\n" "$LBL_M10"
+  printf "      9.  %s\n" "$LBL_M13"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_Z2}${NC}"
-  printf "      14. %s\n" "$LBL_M14"
+  printf "      10. %s\n" "$LBL_M14"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
-  printf "      8.  %-24s  9.  %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
-  printf "      11. %-24s  12. %s\n" "dpi-detector" "AmneziaWG"
+  printf "      11. %-22s  12. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
+  printf "      13. %-22s  14. %s\n" "dpi-detector" "AmneziaWG"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
   printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
@@ -3769,7 +3769,7 @@ while :; do
   rc=$?
   [ "$rc" -eq 2 ] && break
   case "$CHOICE" in
-    1|8|9|11|13|14|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
+    1|9|10|11|12|13|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
     *) pause ;;
   esac
 done
