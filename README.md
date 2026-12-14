@@ -11,7 +11,9 @@
 - Загрузка `rkn.list` (125k+ доменов) и обход блокировки DoT/DoH в `NFQWS_ARGS_CUSTOM`
 - Смена активных `fake:blob` и обновление `/etc/hosts` по секциям (`#githubusercontent`, `#telegram` и др.) с перезагрузкой `dnsmasq`
 - **Game Filter (`1024-65535`)** для `nfqws2` (`menu 8` / `menu game`)
-- **Проверка доступности и автоподбор стратегии** (`menu 9` / `menu diag`): тест YouTube, GoogleVideo, Discord, Cloudflare, GitHub и бенчмарк стратегий
+- **Проверка доступности и автоподбор стратегии** (`menu 9` / `menu diag`):
+  - **Быстрая проверка (`9 → 1`)**: статус `nfqws` / `nfqws2`, `zapret2`, `https-dns-proxy (DoH)`, модулей `NFQUEUE` и доступности YouTube, GoogleVideo, Discord, Cloudflare, GitHub
+  - **Автоподбор (`9 → 2`)**: работает для **обоих движков** — перебирает стратегии `rndnaame/nfqws-menu` для `nfqws`/`nfqws2` и автоматически адаптирует `.bat`-стратегии `Flowseal` для `zapret2` (с сохранением и откатом исходного UCI при отмене или неудаче)
 
 ### ZAPRET2 + LuCI (`10`)
 - Установка/удаление **`zapret2` + `luci-app-zapret2`** из релизов [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с ключом `zapret2-dushnilin.pub` и `.ipk`) со взаимным исключением с `nfqws*-keenetic`
@@ -74,7 +76,7 @@ menu 1            # установка nfqws / nfqws2 / web / https-dns-proxy
 menu hdp          # настройка DNS over HTTPS (алиас: menu doh-proxy)
 menu 2            # выбор стратегии nfqws
 menu 8            # Game Filter для nfqws2 (алиас: menu game)
-menu 9            # проверка сайтов и автоподбор стратегии (алиас: menu diag)
+menu 9            # проверка служб/сайтов и автоподбор для nfqws и zapret2 (алиас: menu diag)
 menu 10           # меню zapret2 + LuCI и Flowseal (алиас: menu z2 / zapret2)
 menu 11           # запуск warpscout (алиас: menu warp / warpscout)
 menu 12           # запуск TG WS Proxy (алиас: menu tg / tgws)
