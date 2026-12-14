@@ -4,7 +4,7 @@
 
 ## Возможности
 
-- **Установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2) и `nfqws-keenetic-web` (порт `:90`)**
+- **Установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)**
 - **Стратегии и списки:**
   - Выбор любой из 51 стратегии `nfqws1` / `nfqws2` с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
   - Обновление `ipset.list` (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
