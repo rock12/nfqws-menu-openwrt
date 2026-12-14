@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.15-openwrt
+# Версия: 1.0.16-openwrt
 
-SCRIPT_VERSION="1.0.15-openwrt"
+SCRIPT_VERSION="1.0.16-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1188,6 +1188,7 @@ menu_zapret2() {
     echo "  5) Выбрать и адаптировать стратегию Flowseal (.bat → OpenWrt)"
     echo "  6) Удалить zapret2 + LuCI"
     echo "  7) Редактор списков (найти / добавить / удалить IP или домен)"
+    echo "  8) DNS over HTTPS (https-dns-proxy)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1198,6 +1199,7 @@ menu_zapret2() {
       5) zapret2_select_flowseal_strategy; pause ;;
       6) zapret2_uninstall; pause ;;
       7) zapret2_edit_lists ;;
+      8) menu_doh_proxy ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
