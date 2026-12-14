@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.17-openwrt
+# Версия: 1.0.18-openwrt
 
-SCRIPT_VERSION="1.0.17-openwrt"
+SCRIPT_VERSION="1.0.18-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1505,6 +1505,7 @@ zapret2_edit_lists() {
       echo "  2) Добавить домен / IP"
       echo "  3) Удалить домен / IP"
       echo "  4) Показать содержимое файла"
+      echo "  5) Открыть в редакторе nano"
       echo "  0) Назад к выбору файла"
       read_menu "${LBL_PROMPT}" || break
       case "$CHOICE" in
@@ -1551,6 +1552,8 @@ zapret2_edit_lists() {
             awk '{printf "%4d: %s\n", NR, $0}' "$target" 2>/dev/null
             pause
           elif command -v less >/dev/null 2>&1; then
+            info "Просмотр в less (листать: стрелки/Пробел, выход: q)..."
+            sleep 1
             less "$target"
           elif command -v more >/dev/null 2>&1; then
             more "$target"
@@ -1558,6 +1561,27 @@ zapret2_edit_lists() {
             awk '{printf "%4d: %s\n", NR, $0}' "$target" 2>/dev/null
             pause
           fi
+          ;;
+        5)
+          if ! command -v nano >/dev/null 2>&1; then
+            warn "Редактор nano не установлен."
+            if confirm_yes "Установить nano (${PKG_MGR})?"; then
+              pkg_update || true
+              pkg_install nano || { error "Не удалось установить nano."; pause; continue; }
+            else
+              continue
+            fi
+          fi
+          backup_file "$target"
+          if [ -c /dev/tty ]; then
+            nano "$target" </dev/tty
+          else
+            nano "$target"
+          fi
+          if confirm_yes "Перезапустить zapret2 для применения изменений?"; then
+            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 && info "zapret2 перезапущен"
+          fi
+          pause
           ;;
         0|00|"") break ;;
         *) warn "Неверный выбор." ;;
