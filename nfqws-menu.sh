@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.10-openwrt
+# Версия: 1.0.11-openwrt
 
-SCRIPT_VERSION="1.0.10-openwrt"
+SCRIPT_VERSION="1.0.11-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1221,13 +1221,22 @@ zapret2_sync_flowseal_assets() {
   local lua_dir="/opt/zapret2/lua"
   mkdir -p "$fake_dir" "$list_dir" "$lua_dir"
 
-  info "Загрузка списков Flowseal → ${list_dir}..."
-  local f
-  for f in list-general.txt list-exclude.txt list-google.txt ipset-all.txt ipset-exclude.txt; do
-    download_file "${FLOWSEAL_RAW}/lists/${f}" "${list_dir}/${f}" && info "  lists/${f}" || warn "  пропуск lists/${f}"
+  info "Загрузка списков Flowseal → ${list_dir} (формат LuCI zapret2)..."
+  local pair src dst
+  for pair in \
+    "list-google.txt:zapret-hosts-google.txt" \
+    "list-general.txt:zapret-hosts-user.txt" \
+    "list-exclude.txt:zapret-hosts-user-exclude.txt" \
+    "ipset-exclude.txt:zapret-ip-exclude.txt" \
+    "ipset-all.txt:zapret-ip-user.txt"
+  do
+    src="${pair%%:*}"
+    dst="${pair#*:}"
+    [ -f "${list_dir}/${dst}" ] && backup_file "${list_dir}/${dst}"
+    download_file "${FLOWSEAL_RAW}/lists/${src}" "${list_dir}/${dst}" && info "  ${src} → ${dst}" || warn "  пропуск ${src}"
   done
-  for f in list-general-user.txt list-exclude-user.txt ipset-exclude-user.txt; do
-    [ -f "${list_dir}/${f}" ] || : > "${list_dir}/${f}"
+  for dst in cust1.txt cust2.txt zapret-ip-user-exclude.txt; do
+    [ -f "${list_dir}/${dst}" ] || : > "${list_dir}/${dst}"
   done
 
   info "Загрузка Lua Flowseal → ${lua_dir}..."
@@ -1358,6 +1367,14 @@ EOF
       if ($0 ~ /--lua-init=@"%LUA%zapret-lib\.lua"/) next
       if ($0 ~ /--lua-init=@"%LUA%zapret-antidpi\.lua"/) next
       gsub(/%BIN%/, "/opt/zapret2/files/fake/")
+      gsub(/%LISTS%list-google\.txt/, "/opt/zapret2/ipset/zapret-hosts-google.txt")
+      gsub(/%LISTS%list-general\.txt/, "/opt/zapret2/ipset/zapret-hosts-user.txt")
+      gsub(/%LISTS%list-exclude\.txt/, "/opt/zapret2/ipset/zapret-hosts-user-exclude.txt")
+      gsub(/%LISTS%ipset-exclude\.txt/, "/opt/zapret2/ipset/zapret-ip-exclude.txt")
+      gsub(/%LISTS%ipset-all\.txt/, "/opt/zapret2/ipset/zapret-ip-user.txt")
+      gsub(/%LISTS%list-general-user\.txt/, "/opt/zapret2/ipset/cust1.txt")
+      gsub(/%LISTS%list-exclude-user\.txt/, "/opt/zapret2/ipset/cust2.txt")
+      gsub(/%LISTS%ipset-exclude-user\.txt/, "/opt/zapret2/ipset/zapret-ip-user-exclude.txt")
       gsub(/%LISTS%/, "/opt/zapret2/ipset/")
       gsub(/%LUA%/, "/opt/zapret2/lua/")
       # Убираем двойные кавычки в --name="A B" и --opt="path"
@@ -1396,19 +1413,24 @@ EOF
     fi
   done
 
-  # Докачиваем недостающие списки, упомянутые в стратегии
-  local used_lists lpath lname
+  # Докачиваем недостающие списки (с маппингом на имена LuCI zapret2)
+  local used_lists lpath lname src_flowseal
   used_lists=$(printf '%s' "$body_opt" | grep -oE '/opt/zapret2/ipset/[^[:space:]]+\.txt' | sort -u)
   for lpath in $used_lists; do
     lname=$(basename "$lpath")
     if [ ! -f "$lpath" ]; then
       case "$lname" in
-        *-user.txt) : > "$lpath" ;;
-        *)
-          info "Загрузка списка: ${lname}"
-          download_file "${FLOWSEAL_RAW}/lists/${lname}" "$lpath" 2>/dev/null || : > "$lpath"
-          ;;
+        zapret-hosts-google.txt)       src_flowseal="list-google.txt" ;;
+        zapret-hosts-user.txt)         src_flowseal="list-general.txt" ;;
+        zapret-hosts-user-exclude.txt) src_flowseal="list-exclude.txt" ;;
+        zapret-ip-exclude.txt)         src_flowseal="ipset-exclude.txt" ;;
+        zapret-ip-user.txt)            src_flowseal="ipset-all.txt" ;;
+        cust1.txt|cust2.txt|zapret-ip-user-exclude.txt|*-user.txt)
+          : > "$lpath"; continue ;;
+        *) src_flowseal="$lname" ;;
       esac
+      info "Загрузка списка: ${src_flowseal} → ${lname}"
+      download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || : > "$lpath"
     fi
   done
 
