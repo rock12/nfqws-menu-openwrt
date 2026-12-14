@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.18-openwrt
+# Версия: 1.0.19-openwrt
 
-SCRIPT_VERSION="1.0.18-openwrt"
+SCRIPT_VERSION="1.0.19-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -651,7 +651,7 @@ pick_nfqws_ver() {
   refresh_nfqws_flags
   if [ "$HAS_NFQWS1" -eq 0 ] && [ "$HAS_NFQWS2" -eq 0 ]; then
     if zapret2_is_installed; then
-      warn "У вас установлен zapret2 (пункт 14). Пункты 2..7, 10 относятся к nfqws-keenetic / nfqws2-keenetic."
+      warn "У вас установлен zapret2 (пункт 10). Пункты 2..8 относятся к nfqws-keenetic / nfqws2-keenetic."
     else
       warn "Ни nfqws-keenetic, ни nfqws2-keenetic не установлены."
     fi
@@ -1065,10 +1065,10 @@ zapret2_is_installed() {
 _zapret2_owrt_arch() {
   local a=""
   if [ -f /etc/os-release ]; then
-    a=$(sed -n "s/^OPENWRT_ARCH=['\"]\?\([^'\"]*\)['\"]\?.*/\1/p" /etc/os-release 2>/dev/null | head -1)
+    a=$(sed -n 's/^OPENWRT_ARCH=//p' /etc/os-release 2>/dev/null | head -1 | tr -d "\"'\r ")
   fi
   if [ -z "$a" ] && [ -f /etc/openwrt_release ]; then
-    a=$(sed -n "s/^DISTRIB_ARCH=['\"]\?\([^'\"]*\)['\"]\?.*/\1/p" /etc/openwrt_release 2>/dev/null | head -1)
+    a=$(sed -n 's/^DISTRIB_ARCH=//p' /etc/openwrt_release 2>/dev/null | head -1 | tr -d "\"'\r ")
   fi
   [ -z "$a" ] && a="${ARCH_RAW:-}"
   echo "$a"
@@ -1218,11 +1218,12 @@ _z2_url_encode_name() {
 
 zapret2_sync_flowseal_assets() {
   zapret2_is_installed || { error "Сначала установите zapret2 (пункт 1)."; return 1; }
-  check_free_space_kb 2048 || return 1
+  check_free_space_kb 4096 || return 1
 
   local fake_dir="/opt/zapret2/files/fake"
   local list_dir="/opt/zapret2/ipset"
   local lua_dir="/opt/zapret2/lua"
+  local f
   mkdir -p "$fake_dir" "$list_dir" "$lua_dir"
 
   info "Загрузка списков Flowseal → ${list_dir} (формат LuCI zapret2)..."
@@ -1344,9 +1345,9 @@ EOF
   # Извлекаем порты
   local tcp_ports udp_ports
   tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
-    sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+    sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
   udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
-    sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+    sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
   [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
@@ -1364,11 +1365,11 @@ EOF
       gsub(/%YoutubeWSProfile%/, "")
     }
     !started { next }
-    /^[[:space:]]*(::|REM |echo |pause|exit|set )/ { next }
+    tolower($0) ~ /^[[:space:]]*(::|rem |echo |pause|exit|set |chcp )/ { next }
     {
       if (gf == 0 && $0 ~ /--name="GameFilter/) { skip_gf = 1; next }
       if (skip_gf == 1) {
-        if ($0 ~ /^--new/) { skip_gf = 0 }
+        if ($0 ~ /^[[:space:]]*--new/) { skip_gf = 0 }
         next
       }
       gsub(/\^[[:space:]]*$/, "")
@@ -1417,7 +1418,7 @@ EOF
   local blob_args="" bname bfile fake_dir="/opt/zapret2/files/fake" list_dir="/opt/zapret2/ipset"
   mkdir -p "$fake_dir" "$list_dir"
   local used_blobs
-  used_blobs=$(printf '%s' "$body_opt" | grep -oE '(blob|seqovl_pattern)=[a-zA-Z0-9_]+' | cut -d= -f2 | sort -u)
+  used_blobs=$(printf '%s' "$body_opt" | grep -oE '(blob|seqovl_pattern)=[a-zA-Z0-9_-]+' | cut -d= -f2 | sort -u)
   for bname in $used_blobs; do
     bfile=$(awk -F'"' -v k="$bname" '$0 ~ "^[[:space:]]*" k "[[:space:]]*=" {print $2; exit}' "$tmp_blobs" 2>/dev/null)
     if [ -n "$bfile" ]; then
@@ -1474,7 +1475,7 @@ EOF
 }
 
 zapret2_edit_lists() {
-  local ldir="/opt/zapret2/ipset" target="" tname="" q matches cnt
+  local ldir="/opt/zapret2/ipset" target="" tname="" q matches cnt rc
   while :; do
     echo
     printf '%s\n' "${BOLD}── Редактор списков zapret2 (${ldir}) ──${NC}"
@@ -1512,14 +1513,14 @@ zapret2_edit_lists() {
         1)
           read_menu "Поиск (подстрока): " || continue
           [ -z "$CHOICE" ] && continue
-          grep -nF "$CHOICE" "$target" 2>/dev/null | head -n 30 || warn "Ничего не найдено."
+          grep -nF -- "$CHOICE" "$target" 2>/dev/null | head -n 30 || warn "Ничего не найдено."
           pause
           ;;
         2)
           read_menu "Введите домен или IP/подсеть: " || continue
           q=$(printf '%s' "$CHOICE" | tr -d ' \t\r')
           [ -z "$q" ] && continue
-          if grep -Fxq "$q" "$target" 2>/dev/null; then
+          if grep -Fxq -- "$q" "$target" 2>/dev/null; then
             warn "Запись '${q}' уже есть в ${tname}."
           else
             printf '%s\n' "$q" >> "$target"
@@ -1532,7 +1533,7 @@ zapret2_edit_lists() {
           read_menu "Удалить (точное значение или подстрока): " || continue
           q=$(printf '%s' "$CHOICE" | tr -d ' \t\r')
           [ -z "$q" ] && continue
-          matches=$(grep -F "$q" "$target" 2>/dev/null | head -n 20)
+          matches=$(grep -F -- "$q" "$target" 2>/dev/null | head -n 20)
           if [ -z "$matches" ]; then
             warn "Совпадений не найдено."
           else
@@ -1540,9 +1541,16 @@ zapret2_edit_lists() {
             printf '%s\n' "$matches" | sed 's/^/  /'
             if confirm_no "Удалить все строки, содержащие '${q}'?"; then
               backup_file "$target"
-              grep -Fv "$q" "$target" > "${TMPDIR}/list_edit.tmp" && mv -f "${TMPDIR}/list_edit.tmp" "$target"
-              info "Удалено. Перезапуск zapret2..."
-              [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+              grep -Fv -- "$q" "$target" > "${TMPDIR}/list_edit.tmp"
+              rc=$?
+              if [ "$rc" -le 1 ]; then
+                mv -f "${TMPDIR}/list_edit.tmp" "$target"
+                info "Удалено. Перезапуск zapret2..."
+                [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+              else
+                rm -f "${TMPDIR}/list_edit.tmp" 2>/dev/null || true
+                error "Ошибка обновления файла ${tname}."
+              fi
             fi
           fi
           pause
@@ -1554,9 +1562,17 @@ zapret2_edit_lists() {
           elif command -v less >/dev/null 2>&1; then
             info "Просмотр в less (листать: стрелки/Пробел, выход: q)..."
             sleep 1
-            less "$target"
+            if [ -c /dev/tty ]; then
+              less "$target" </dev/tty
+            else
+              less "$target"
+            fi
           elif command -v more >/dev/null 2>&1; then
-            more "$target"
+            if [ -c /dev/tty ]; then
+              more "$target" </dev/tty
+            else
+              more "$target"
+            fi
           else
             awk '{printf "%4d: %s\n", NR, $0}' "$target" 2>/dev/null
             pause
@@ -3462,7 +3478,7 @@ menu_backup_all() {
   check_free_space_kb 2048 || return 1
   local bak_file="${MENU_DIR}/backup-$(date +%Y%m%d-%H%M%S).tar.gz" bak_tmp items="" d old i=0
   bak_tmp="${bak_file}.tmp"
-  for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang; do
+  for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang /etc/config/zapret2 /opt/zapret2/ipset; do
     [ -e "$d" ] && items="${items} ${d}"
   done
   if [ -z "$items" ]; then
@@ -3548,6 +3564,7 @@ menu_service() {
       1)
         pkg_update || true
         if [ "$PKG_MGR" = "opkg" ]; then
+          opkg_kill_others
           for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
             pkg_is_installed "$p" && opkg upgrade "$p"
           done
@@ -3875,7 +3892,6 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   12, tgws       Запуск TG WS Proxy (алиас: tg)
   13, dpi        Запуск dpi-detector (алиас: dpi-detector)
   14, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
-  hdp, doh-proxy Меню https-dns-proxy (DNS over HTTPS)
   S              Сервисные утилиты
   u, U           Обновить пакеты
   77             Смена языка интерфейса (RU / EN)
@@ -3928,10 +3944,11 @@ while :; do
   drain_stdin
   read_menu "${LBL_PROMPT}" || break
   [ -z "$CHOICE" ] && CHOICE="00"
-  dispatch_choice "$CHOICE"
+  main_choice="$CHOICE"
+  dispatch_choice "$main_choice"
   rc=$?
   [ "$rc" -eq 2 ] && break
-  case "$CHOICE" in
+  case "$main_choice" in
     1|9|10|11|12|13|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|diag|test) ;;
     *) pause ;;
   esac
