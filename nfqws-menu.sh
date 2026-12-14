@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.14-openwrt
+# Версия: 1.0.15-openwrt
 
-SCRIPT_VERSION="1.0.14-openwrt"
+SCRIPT_VERSION="1.0.15-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1187,6 +1187,7 @@ menu_zapret2() {
     echo "  4) Скачать blobs, lua и lists из Flowseal/zapret-discord-youtube"
     echo "  5) Выбрать и адаптировать стратегию Flowseal (.bat → OpenWrt)"
     echo "  6) Удалить zapret2 + LuCI"
+    echo "  7) Редактор списков (найти / добавить / удалить IP или домен)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1196,6 +1197,7 @@ menu_zapret2() {
       4) zapret2_sync_flowseal_assets; pause ;;
       5) zapret2_select_flowseal_strategy; pause ;;
       6) zapret2_uninstall; pause ;;
+      7) zapret2_edit_lists ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
@@ -1467,6 +1469,90 @@ EOF
   else
     warn "UCI обновлён, но /etc/init.d/zapret2 не найден."
   fi
+}
+
+zapret2_edit_lists() {
+  local ldir="/opt/zapret2/ipset" target="" tname="" q matches cnt
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── Редактор списков zapret2 (${ldir}) ──${NC}"
+    echo "  1) Домены (zapret-hosts-user.txt)"
+    echo "  2) Исключения доменов (zapret-hosts-user-exclude.txt)"
+    echo "  3) Ручные IP (zapret-ip-user.txt)"
+    echo "  4) Исключения IP (zapret-ip-exclude.txt)"
+    echo "  5) Общий IPSet Flowseal (cust4.txt)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) tname="zapret-hosts-user.txt" ;;
+      2) tname="zapret-hosts-user-exclude.txt" ;;
+      3) tname="zapret-ip-user.txt" ;;
+      4) tname="zapret-ip-exclude.txt" ;;
+      5) tname="cust4.txt" ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; continue ;;
+    esac
+    target="${ldir}/${tname}"
+    [ -f "$target" ] || : > "$target"
+
+    while :; do
+      cnt=$(wc -l < "$target" 2>/dev/null | tr -d ' ')
+      echo
+      printf '%s\n' "${BOLD}── ${tname} (строк: ${cnt:-0}) ──${NC}"
+      echo "  1) Найти запись"
+      echo "  2) Добавить домен / IP"
+      echo "  3) Удалить домен / IP"
+      echo "  4) Показать первые 30 строк"
+      echo "  0) Назад к выбору файла"
+      read_menu "${LBL_PROMPT}" || break
+      case "$CHOICE" in
+        1)
+          read_menu "Поиск (подстрока): " || continue
+          [ -z "$CHOICE" ] && continue
+          grep -nF "$CHOICE" "$target" 2>/dev/null | head -n 30 || warn "Ничего не найдено."
+          pause
+          ;;
+        2)
+          read_menu "Введите домен или IP/подсеть: " || continue
+          q=$(printf '%s' "$CHOICE" | tr -d ' \t\r')
+          [ -z "$q" ] && continue
+          if grep -Fxq "$q" "$target" 2>/dev/null; then
+            warn "Запись '${q}' уже есть в ${tname}."
+          else
+            printf '%s\n' "$q" >> "$target"
+            info "Добавлено: ${q} → ${tname}"
+            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+          fi
+          pause
+          ;;
+        3)
+          read_menu "Удалить (точное значение или подстрока): " || continue
+          q=$(printf '%s' "$CHOICE" | tr -d ' \t\r')
+          [ -z "$q" ] && continue
+          matches=$(grep -F "$q" "$target" 2>/dev/null | head -n 20)
+          if [ -z "$matches" ]; then
+            warn "Совпадений не найдено."
+          else
+            echo "Найденные строки:"
+            printf '%s\n' "$matches" | sed 's/^/  /'
+            if confirm_no "Удалить все строки, содержащие '${q}'?"; then
+              backup_file "$target"
+              grep -Fv "$q" "$target" > "${TMPDIR}/list_edit.tmp" && mv -f "${TMPDIR}/list_edit.tmp" "$target"
+              info "Удалено. Перезапуск zapret2..."
+              [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+            fi
+          fi
+          pause
+          ;;
+        4)
+          head -n 30 "$target" 2>/dev/null
+          pause
+          ;;
+        0|00|"") break ;;
+        *) warn "Неверный выбор." ;;
+      esac
+    done
+  done
 }
 
 menu_install_nfqws() {
