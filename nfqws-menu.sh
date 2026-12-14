@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.20-openwrt
+# Версия: 1.0.21-openwrt
 
-SCRIPT_VERSION="1.0.20-openwrt"
+SCRIPT_VERSION="1.0.21-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -514,25 +514,31 @@ _http_get_file() {
 }
 
 fetch_url() {
-  local url="$1" u out="" ifc
+  local url="$1" u out="" ifc _had_f=0
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for u in $(github_alt_urls "$url"); do
-    out=$(_http_get_stdout "$u") && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+    out=$(_http_get_stdout "$u") && [ -n "$out" ] && { [ "$_had_f" -eq 0 ] && set +f; printf '%s\n' "$out"; return 0; }
   done
   for ifc in $(list_up_fallback_ifaces); do
     for u in $(github_alt_urls "$url"); do
-      out=$(_http_get_stdout "$u" "$ifc") && [ -n "$out" ] && { printf '%s\n' "$out"; return 0; }
+      out=$(_http_get_stdout "$u" "$ifc") && [ -n "$out" ] && { [ "$_had_f" -eq 0 ] && set +f; printf '%s\n' "$out"; return 0; }
     done
   done
+  [ "$_had_f" -eq 0 ] && set +f
   return 1
 }
 
 download_file() {
-  local url="$1" out="$2" u tmp ifc
+  local url="$1" out="$2" u tmp ifc _had_f=0
   tmp="${TMPDIR}/dl.$$"
   mkdir -p "$TMPDIR" "$(dirname "$out")" 2>/dev/null || true
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for u in $(github_alt_urls "$url"); do
     if _http_get_file "$u" "$tmp" && [ -s "$tmp" ]; then
       if mv -f "$tmp" "$out" 2>/dev/null || { cp -f "$tmp" "$out" 2>/dev/null && rm -f "$tmp" 2>/dev/null; }; then
+        [ "$_had_f" -eq 0 ] && set +f
         return 0
       fi
     fi
@@ -542,12 +548,14 @@ download_file() {
     for u in $(github_alt_urls "$url"); do
       if _http_get_file "$u" "$tmp" "$ifc" && [ -s "$tmp" ]; then
         if mv -f "$tmp" "$out" 2>/dev/null || { cp -f "$tmp" "$out" 2>/dev/null && rm -f "$tmp" 2>/dev/null; }; then
+          [ "$_had_f" -eq 0 ] && set +f
           return 0
         fi
       fi
       rm -f "$tmp" 2>/dev/null || true
     done
   done
+  [ "$_had_f" -eq 0 ] && set +f
   rm -f "$tmp" 2>/dev/null || true
   return 1
 }
@@ -1462,7 +1470,7 @@ zapret2_select_flowseal_strategy() {
   done < "$bat_list_file"
   echo "   0) ${LBL_BACK}"
   read_menu "${LBL_PROMPT}" || return 0
-  [ "${CHOICE:-0}" = "0" ] && return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
 
   local picked enc_name tmp_bat="${TMPDIR}/flowseal.bat"
   picked=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}' "$map_file")
@@ -1876,7 +1884,7 @@ restore_backup_menu() {
   fi
   echo "   0) ${LBL_BACK}"
   read_menu "Номер бэкапа: " || return 1
-  [ "${CHOICE:-0}" = "0" ] && return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
   local picked
   picked=$(printf '%s' "$baks" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
   if [ -z "$picked" ] || [ ! -f "$picked" ]; then
@@ -2191,7 +2199,7 @@ menu_blobs() {
   done
   echo "   0) ${LBL_BACK}"
   read_menu "Какой blob заменить [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] && return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
 
   local target_path
   target_path=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
@@ -2210,7 +2218,7 @@ menu_blobs() {
   done
   echo "   0) Отмена"
   read_menu "Выберите новый blob [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] && return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
 
   local new_name new_path
   new_name=$(printf '%s' "$amap" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
@@ -2281,9 +2289,11 @@ menu_hosts() {
   echo "  0) ${LBL_BACK}"
   printf '%s\n' "${DIM}────────────────────────────────────────────────────────${NC}"
   read_menu "Выберите варианты [0]: " || return 0
-  [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] && return 0
+  [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] || [ "$CHOICE" = "00" ] && return 0
 
-  local c want_view=0 want_del=0 want_all=0 picked_nums=""
+  local c want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
     case "$c" in
       99) want_view=1 ;;
@@ -2293,6 +2303,7 @@ menu_hosts() {
       *) picked_nums="${picked_nums} ${c}" ;;
     esac
   done
+  [ "$_had_f" -eq 0 ] && set +f
 
   if [ "$want_view" -eq 1 ]; then
     echo
@@ -2460,7 +2471,7 @@ diag_quick_check() {
   [ "$HAS_NFQWS1" -eq 1 ] && { nfqws_service_running 1 && info "nfqws (v1): запущен" || warn "nfqws (v1): остановлен"; }
   [ "$HAS_NFQWS2" -eq 1 ] && { nfqws_service_running 2 && info "nfqws2 (v2): запущен" || warn "nfqws2 (v2): остановлен"; }
   if zapret2_is_installed; then
-    if pidof nfqws2 >/dev/null 2>&1 || /etc/init.d/zapret2 status 2>/dev/null | grep -qi "running"; then
+    if [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1; then
       info "zapret2 (nfqws2): запущен"
     else
       warn "zapret2 (nfqws2): остановлен"
@@ -2468,7 +2479,9 @@ diag_quick_check() {
   fi
   if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
     if pidof https-dns-proxy >/dev/null 2>&1; then
-      info "https-dns-proxy (DoH): запущен ($(doh_proxy_status))"
+      local doh_st
+      doh_st=$(doh_proxy_status)
+      info "https-dns-proxy (DoH): запущен (${doh_st:-installed})"
     else
       warn "https-dns-proxy (DoH): остановлен"
     fi
@@ -2524,13 +2537,15 @@ _diag_bench_zapret2() {
   : > "$res_file"
 
   _bench_z2_restore() {
+    uci set "zapret2.config.NFQWS2_PORTS_TCP=${orig_tcp}" 2>/dev/null || true
+    uci set "zapret2.config.NFQWS2_PORTS_UDP=${orig_udp}" 2>/dev/null || true
     if [ -n "$orig_opt" ]; then
-      uci set "zapret2.config.NFQWS2_PORTS_TCP=${orig_tcp}" 2>/dev/null || true
-      uci set "zapret2.config.NFQWS2_PORTS_UDP=${orig_udp}" 2>/dev/null || true
       uci set "zapret2.config.NFQWS2_OPT=${orig_opt}" 2>/dev/null || true
-      uci commit zapret2 2>/dev/null || true
-      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    else
+      uci -q delete zapret2.config.NFQWS2_OPT 2>/dev/null || uci set "zapret2.config.NFQWS2_OPT=" 2>/dev/null || true
     fi
+    uci commit zapret2 2>/dev/null || true
+    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
   }
   _bench_z2_trap() {
     _bench_z2_restore
@@ -2539,7 +2554,7 @@ _diag_bench_zapret2() {
   }
   trap '_bench_z2_trap' INT TERM HUP
 
-  local bat enc_name tmp_bat probe ok_yt ok_ds score best_score=-1 best_strat="" idx=0
+  local bat enc_name tmp_bat probe ok_yt ok_ds score best_score=-1 best_strat="" best_bat="" idx=0 rc=0
   while IFS= read -r bat || [ -n "$bat" ]; do
     [ -z "$bat" ] && continue
     idx=$((idx + 1))
@@ -2551,7 +2566,12 @@ _diag_bench_zapret2() {
       continue
     fi
     tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
-    if ! _zapret2_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" 1; then
+    _zapret2_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" 1
+    rc=$?
+    if [ "$rc" -eq 2 ]; then
+      echo "${RED}init fail${NC}"
+      continue
+    elif [ "$rc" -ne 0 ]; then
       echo "${YELLOW}parse fail${NC}"
       continue
     fi
@@ -2611,7 +2631,7 @@ diag_auto_benchmark() {
     case "$CHOICE" in
       1) ;;
       2) _diag_bench_zapret2; return $? ;;
-      0|"") return 0 ;;
+      0|00|"") return 0 ;;
       *) warn "Неверный выбор."; return 1 ;;
     esac
   fi
@@ -3667,7 +3687,7 @@ menu_restore_all() {
   [ "$i" -eq 0 ] && { warn "Архивы бэкапов в ${MENU_DIR} не найдены."; return 1; }
   echo "   0) ${LBL_BACK}"
   read_menu "Номер архива [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] && return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
   local picked
   picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
   [ -z "$picked" ] || [ ! -f "$picked" ] && { warn "Неверный выбор."; return 1; }
