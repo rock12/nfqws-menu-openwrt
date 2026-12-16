@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.23-openwrt
+# Версия: 1.0.24-openwrt
 
-SCRIPT_VERSION="1.0.23-openwrt"
+SCRIPT_VERSION="1.0.24-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -248,7 +248,7 @@ detect_pkg_mgr
 opkg_kill_others() {
   [ "$PKG_MGR" = "opkg" ] || return 0
   local pids p
-  pids=$(pgrep -x opkg 2>/dev/null || true)
+  pids=$(pidof opkg 2>/dev/null || true)
   if [ -n "$pids" ]; then
     warn "Останавливаем сторонний процесс opkg: $pids"
     for p in $pids; do
@@ -291,7 +291,7 @@ pkg_version() {
       ' /usr/lib/opkg/status 2>/dev/null
       ;;
     apk)
-      apk info -v "$pkg" 2>/dev/null | head -1 | sed "s|^${pkg}-||"
+      apk info -v "$pkg" 2>/dev/null | head -1 | awk '{print $1}' | sed "s|^${pkg}-||"
       ;;
   esac
 }
@@ -1364,7 +1364,7 @@ _zapret2_apply_flowseal_bat() {
 
   local raw_opt="${TMPDIR}/flowseal_opt.txt"
   awk -v gf="$gf_on" '
-    BEGIN { started = 0; skip_gf = 0 }
+    BEGIN { started = 0; skip_gf = 0; pending_new = "" }
     /winws2\.exe/ {
       started = 1
       sub(/^.*winws2\.exe[[:space:]]*/, "")
@@ -1376,9 +1376,9 @@ _zapret2_apply_flowseal_bat() {
     !started { next }
     tolower($0) ~ /^[[:space:]]*(::|rem |echo |pause|exit|set |chcp )/ { next }
     {
-      if (gf == 0 && $0 ~ /--name="GameFilter/) { skip_gf = 1; next }
+      if (gf == 0 && $0 ~ /--name="GameFilter/) { pending_new = ""; skip_gf = 1; next }
       if (skip_gf == 1) {
-        if ($0 ~ /^[[:space:]]*--new/) { skip_gf = 0 }
+        if ($0 ~ /^[[:space:]]*--new([[:space:]]|\^|$)/) { skip_gf = 0; pending_new = "--new" }
         next
       }
       gsub(/\^[[:space:]]*$/, "")
@@ -1387,6 +1387,9 @@ _zapret2_apply_flowseal_bat() {
       if (gf == 1) {
         gsub(/%GameFilterTCP%/, "1024-2052,2054-2082,2084-2086,2088-2095,2097-8442,8444-65535")
         gsub(/%GameFilterUDP%/, "1024-19293,19345-49999,50101-65535")
+      } else {
+        gsub(/%GameFilterTCP%/, "")
+        gsub(/%GameFilterUDP%/, "")
       }
       if ($0 ~ /--lua-init=@"%LUA%blobs\.lua"/) next
       if ($0 ~ /--lua-init=@"%LUA%zapret-lib\.lua"/) next
@@ -1411,7 +1414,15 @@ _zapret2_apply_flowseal_bat() {
       }
       gsub(/"/, "")
       gsub(/^[[:space:]]+|[[:space:]]+$/, "")
-      if ($0 != "") printf "%s ", $0
+      if ($0 == "--new") {
+        if (pending_new != "") printf "%s ", pending_new
+        pending_new = "--new"
+        next
+      }
+      if ($0 != "") {
+        if (pending_new != "") { printf "%s ", pending_new; pending_new = "" }
+        printf "%s ", $0
+      }
     }
   ' "$tmp_bat" > "$raw_opt"
 
@@ -1732,7 +1743,8 @@ list_strategies() {
       sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort)
   fi
   if [ -z "$res" ] && [ -d "${STRAT_CACHE_DIR}/nfqws${ver}" ]; then
-    res=$(ls -1 "${STRAT_CACHE_DIR}/nfqws${ver}"/*.conf 2>/dev/null | xargs -n1 basename 2>/dev/null | sort)
+    local f
+    res=$(for f in "${STRAT_CACHE_DIR}/nfqws${ver}"/*.conf; do [ -f "$f" ] && basename "$f"; done | sort)
   fi
   printf '%s\n' "$res"
 }
@@ -2604,8 +2616,16 @@ _diag_bench_zapret2() {
   : > "$res_file"
 
   _bench_z2_restore() {
-    uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$orig_tcp" 2>/dev/null || true
-    uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$orig_udp" 2>/dev/null || true
+    if [ -n "$orig_tcp" ]; then
+      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$orig_tcp" 2>/dev/null || true
+    else
+      uci -q delete zapret2.config.NFQWS2_PORTS_TCP 2>/dev/null || true
+    fi
+    if [ -n "$orig_udp" ]; then
+      uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$orig_udp" 2>/dev/null || true
+    else
+      uci -q delete zapret2.config.NFQWS2_PORTS_UDP 2>/dev/null || true
+    fi
     if [ -n "$orig_opt" ]; then
       uci_set_val "zapret2.config.NFQWS2_OPT" "$orig_opt" 2>/dev/null || true
     else
@@ -2720,15 +2740,18 @@ diag_auto_benchmark() {
   confirm_no "Начать автоподбор?" || return 0
 
   backup_file "$conf"
-  local orig_bak="${TMPDIR}/orig_bench.conf"
-  [ -f "$conf" ] && cp -f "$conf" "$orig_bak"
+  local orig_bak="${TMPDIR}/orig_bench.conf" orig_existed=0
+  [ -f "$conf" ] && { cp -f "$conf" "$orig_bak"; orig_existed=1; }
   res_file="${TMPDIR}/bench_results.txt"
   : > "$res_file"
 
   _bench_restore_trap() {
     trap - INT TERM HUP
-    if [ -f "$orig_bak" ] && [ -n "$conf" ]; then
+    if [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ] && [ -n "$conf" ]; then
       cp -f "$orig_bak" "$conf" 2>/dev/null || true
+      service_restart "$init_s" >/dev/null 2>&1 || true
+    elif [ "$orig_existed" -eq 0 ] && [ -n "$conf" ]; then
+      rm -f "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
     fi
     exit 130
@@ -2795,11 +2818,16 @@ diag_auto_benchmark() {
     sync_blobs_and_lua_for_conf "$conf" "$ver"
     service_restart "$init_s"
     info "Применена стратегия: ${best_strat}"
-  elif [ -f "$orig_bak" ]; then
+  elif [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ]; then
     [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
     cp -f "$orig_bak" "$conf"
     service_restart "$init_s"
     info "Восстановлен исходный конфиг."
+  elif [ "$orig_existed" -eq 0 ] && [ -n "$conf" ]; then
+    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
+    rm -f "$conf" 2>/dev/null || true
+    service_restart "$init_s"
+    info "Удалён временный конфиг."
   fi
   trap '_on_signal' INT TERM HUP
 }
@@ -3338,7 +3366,7 @@ tg_menu_stgws() {
       3) /etc/init.d/tgws restart >/dev/null 2>&1 && info "sTGWS перезапущен" || error "Ошибка перезапуска"; pause ;;
       4) tgws pick >/dev/null 2>&1; sleep 3; /etc/init.d/tgws restart >/dev/null 2>&1; info "Домен: $(tg_stgws_domain)"; pause ;;
       0|00|"") return 0 ;;
-      *) warn "Неверный выбор." ;;
+      *) warn "Неверный выбор."; pause ;;
     esac
   done
 }
@@ -3814,7 +3842,7 @@ menu_service() {
           done
         elif [ "$PKG_MGR" = "apk" ]; then
           for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
-            pkg_is_installed "$p" && apk upgrade "$p" 2>/dev/null || true
+            pkg_is_installed "$p" && apk add -u "$p" 2>/dev/null || true
           done
         fi
         ;;
