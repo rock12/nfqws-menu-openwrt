@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.22-openwrt
+# Версия: 1.0.23-openwrt
 
-SCRIPT_VERSION="1.0.22-openwrt"
+SCRIPT_VERSION="1.0.23-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -58,7 +58,7 @@ _pid_is_this_menu() {
   [ -r "/proc/${pid}/cmdline" ] || return 0
   cmd=$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)
   case "$cmd" in
-    *nfqws-menu*) return 0 ;;
+    *nfqws-menu*|*/menu*|menu|"menu "*) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -1441,11 +1441,9 @@ _zapret2_apply_flowseal_bat() {
   used_lists=$(printf '%s' "$body_opt" | grep -oE '/opt/zapret2/ipset/[^[:space:]]+\.txt' | sort -u)
   for lpath in $used_lists; do
     case "$lpath" in
+      /opt/zapret2/ipset/*/*|*..*) continue ;;
       /opt/zapret2/ipset/*.txt) ;;
       *) continue ;;
-    esac
-    case "$lpath" in
-      *..*) continue ;;
     esac
     lname=$(basename "$lpath")
     lname=$(_safe_filename "$lname") || continue
@@ -1463,6 +1461,7 @@ _zapret2_apply_flowseal_bat() {
       [ "$quiet" -eq 0 ] && info "Загрузка списка: ${src_flowseal} → ${lname}"
       download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || {
         [ "$quiet" -eq 0 ] && warn "Не удалось скачать ${src_flowseal}"
+        [ -f "$lpath" ] || : > "$lpath"
       }
     fi
   done
@@ -1893,12 +1892,20 @@ sync_blobs_and_lua_for_conf() {
   for lfp in $lists_in_conf; do
     lfn=$(basename "$lfp")
     lfn=$(_safe_filename "$lfn") || continue
-    if [ "$lfn" = "auto.list" ]; then
-      [ -f "$lfp" ] || : > "$lfp"
-    elif [ ! -s "$lfp" ]; then
-      info "Загрузка списка: $lfn"
-      download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || warn "Не удалось скачать ${lfn}"
-    fi
+    case "$lfn" in
+      auto.list|user.list|exclude.list)
+        [ -f "$lfp" ] || : > "$lfp"
+        ;;
+      *)
+        if [ ! -s "$lfp" ]; then
+          info "Загрузка списка: $lfn"
+          download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || {
+            warn "Не удалось скачать ${lfn}"
+            [ -f "$lfp" ] || : > "$lfp"
+          }
+        fi
+        ;;
+    esac
   done
 
   for lst in user.list exclude.list ipset.list ipset_exclude.list google.list auto.list; do
@@ -1908,7 +1915,10 @@ sync_blobs_and_lua_for_conf() {
         ;;
       *)
         if [ ! -s "${ldir}/${lst}" ]; then
-          download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" 2>/dev/null || warn "Не удалось скачать ${lst}"
+          download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" 2>/dev/null || {
+            warn "Не удалось скачать ${lst}"
+            [ -f "${ldir}/${lst}" ] || : > "${ldir}/${lst}"
+          }
         fi
         ;;
     esac
@@ -2489,7 +2499,7 @@ EOF
 # ---------------------------------------------------------------------------
 _http_code_ok() {
   case "$1" in
-    2[0-9][0-9]) return 0 ;;
+    2[0-9][0-9]|3[0-9][0-9]|400|404) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -2497,7 +2507,7 @@ _http_code_ok() {
 _diag_probe_url() {
   local label="$1" url="$2" res code t
   if command -v curl >/dev/null 2>&1; then
-    res=$(curl -sI -L --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null || true)
+    res=$(curl -sI -A "Mozilla/5.0" --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null || true)
     code="${res%% *}"
     t="${res##* }"
     [ -z "$code" ] && code="000"
@@ -2558,9 +2568,9 @@ diag_quick_check() {
 _diag_probe_yt_ds() {
   local ok_yt=0 ok_ds=0 code
   if command -v curl >/dev/null 2>&1; then
-    code=$(curl -sI -L --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://www.youtube.com" 2>/dev/null || true)
+    code=$(curl -sI -A "Mozilla/5.0" --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://www.youtube.com" 2>/dev/null || true)
     _http_code_ok "$code" && ok_yt=1
-    code=$(curl -sI -L --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://discord.com" 2>/dev/null || true)
+    code=$(curl -sI -A "Mozilla/5.0" --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://discord.com" 2>/dev/null || true)
     _http_code_ok "$code" && ok_ds=1
   else
     _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
