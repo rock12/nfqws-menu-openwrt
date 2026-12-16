@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.21-openwrt
+# Версия: 1.0.22-openwrt
 
-SCRIPT_VERSION="1.0.21-openwrt"
+SCRIPT_VERSION="1.0.22-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -21,7 +21,9 @@ BIN_LINK="/usr/bin/menu"
 # Таймауты HTTP
 CURL_CONNECT_TIMEOUT=6
 CURL_MAX_TIME=25
+CURL_FILE_MAX_TIME=180
 WGET_TIMEOUT=20
+WGET_FILE_TIMEOUT=180
 
 # Интерфейсы-туннели для fallback скачивания (если GitHub заблокирован)
 FALLBACK_IFACES="awg0 wg0 warp0 tun0 nwg0"
@@ -51,6 +53,15 @@ fi
 _cleanup_tmpdir() {
   rm -rf "$TMPDIR" 2>/dev/null || true
 }
+_pid_is_this_menu() {
+  local pid="$1" cmd
+  [ -r "/proc/${pid}/cmdline" ] || return 0
+  cmd=$(tr '\0' ' ' < "/proc/${pid}/cmdline" 2>/dev/null || true)
+  case "$cmd" in
+    *nfqws-menu*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 _cleanup_stale_tmp() {
   local d pid
   for d in /tmp/nfqws-menu-*; do
@@ -60,10 +71,18 @@ _cleanup_stale_tmp() {
     case "$pid" in
       ''|*[!0-9]*) rm -rf "$d" 2>/dev/null || true; continue ;;
     esac
-    kill -0 "$pid" 2>/dev/null || rm -rf "$d" 2>/dev/null || true
+    if kill -0 "$pid" 2>/dev/null && _pid_is_this_menu "$pid"; then
+      continue
+    fi
+    rm -rf "$d" 2>/dev/null || true
   done
 }
-trap '_cleanup_tmpdir' EXIT INT TERM HUP
+_on_signal() {
+  trap - INT TERM HUP
+  exit 130
+}
+trap '_cleanup_tmpdir' EXIT
+trap '_on_signal' INT TERM HUP
 _cleanup_stale_tmp
 mkdir -p "$TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true
 
@@ -498,16 +517,16 @@ _http_get_file() {
   local url="$1" out="$2" iface="${3:-}"
   if command -v curl >/dev/null 2>&1; then
     if [ -n "$iface" ]; then
-      curl -fsSL --interface "$iface" --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" -o "$out" "$url" 2>/dev/null
+      curl -fsSL --interface "$iface" --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_FILE_MAX_TIME" -o "$out" "$url" 2>/dev/null
     else
-      curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_MAX_TIME" -o "$out" "$url" 2>/dev/null
+      curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time "$CURL_FILE_MAX_TIME" -o "$out" "$url" 2>/dev/null
     fi
   elif command -v wget >/dev/null 2>&1; then
     [ -n "$iface" ] && return 1
-    wget -qO "$out" -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+    wget -qO "$out" -T "$WGET_FILE_TIMEOUT" "$url" 2>/dev/null
   elif command -v uclient-fetch >/dev/null 2>&1; then
     [ -n "$iface" ] && return 1
-    uclient-fetch -qO "$out" -T "$WGET_TIMEOUT" "$url" 2>/dev/null
+    uclient-fetch -qO "$out" -T "$WGET_FILE_TIMEOUT" "$url" 2>/dev/null
   else
     return 127
   fi
@@ -529,9 +548,24 @@ fetch_url() {
   return 1
 }
 
+# Имя файла без пути и без "..". Печатает имя и возвращает 0, иначе 1.
+_safe_filename() {
+  case "$1" in
+    ''|*[!A-Za-z0-9._-]*|*..*) return 1 ;;
+  esac
+  printf '%s\n' "$1"
+}
+
+# uci set без повторного разбора значения оболочкой (кавычки и $() остаются текстом).
+uci_set_val() {
+  uci set "$(printf '%s=%s' "$1" "$2")"
+}
+
+_DL_SEQ=0
 download_file() {
   local url="$1" out="$2" u tmp ifc _had_f=0
-  tmp="${TMPDIR}/dl.$$"
+  _DL_SEQ=$((_DL_SEQ + 1))
+  tmp="${TMPDIR}/dl.$$.${_DL_SEQ}"
   mkdir -p "$TMPDIR" "$(dirname "$out")" 2>/dev/null || true
   case $- in *f*) _had_f=1 ;; esac
   set -f
@@ -1391,6 +1425,7 @@ _zapret2_apply_flowseal_bat() {
   used_blobs=$(printf '%s' "$body_opt" | grep -oE '(blob|seqovl_pattern)=[a-zA-Z0-9_-]+' | cut -d= -f2 | sort -u)
   for bname in $used_blobs; do
     bfile=$(awk -F'"' -v k="$bname" '$0 ~ "^[[:space:]]*" k "[[:space:]]*=" {print $2; exit}' "$tmp_blobs" 2>/dev/null)
+    bfile=$(_safe_filename "$bfile") || continue
     if [ -n "$bfile" ]; then
       if [ ! -s "${fake_dir}/${bfile}" ]; then
         [ "$quiet" -eq 0 ] && info "Загрузка blob: ${bfile}"
@@ -1405,8 +1440,16 @@ _zapret2_apply_flowseal_bat() {
   local used_lists lpath lname src_flowseal
   used_lists=$(printf '%s' "$body_opt" | grep -oE '/opt/zapret2/ipset/[^[:space:]]+\.txt' | sort -u)
   for lpath in $used_lists; do
+    case "$lpath" in
+      /opt/zapret2/ipset/*.txt) ;;
+      *) continue ;;
+    esac
+    case "$lpath" in
+      *..*) continue ;;
+    esac
     lname=$(basename "$lpath")
-    if [ ! -f "$lpath" ]; then
+    lname=$(_safe_filename "$lname") || continue
+    if [ ! -s "$lpath" ]; then
       case "$lname" in
         zapret-hosts-google.txt)       src_flowseal="list-google.txt" ;;
         zapret-hosts-user.txt)         src_flowseal="list-general.txt" ;;
@@ -1418,7 +1461,9 @@ _zapret2_apply_flowseal_bat() {
         *) src_flowseal="$lname" ;;
       esac
       [ "$quiet" -eq 0 ] && info "Загрузка списка: ${src_flowseal} → ${lname}"
-      download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || : > "$lpath"
+      download_file "${FLOWSEAL_RAW}/lists/${src_flowseal}" "$lpath" 2>/dev/null || {
+        [ "$quiet" -eq 0 ] && warn "Не удалось скачать ${src_flowseal}"
+      }
     fi
   done
 
@@ -1438,9 +1483,9 @@ _zapret2_apply_flowseal_bat() {
   final_opt=$(printf '%s' "$final_opt" | sed 's/^ //; s/ $//')
 
   [ "$quiet" -eq 0 ] && backup_file /etc/config/zapret2
-  uci set "zapret2.config.NFQWS2_PORTS_TCP=${tcp_ports}"
-  uci set "zapret2.config.NFQWS2_PORTS_UDP=${udp_ports}"
-  uci set "zapret2.config.NFQWS2_OPT=${final_opt}"
+  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$tcp_ports"
+  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$udp_ports"
+  uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
   uci commit zapret2
 
   if [ -x /etc/init.d/zapret2 ]; then
@@ -1847,24 +1892,26 @@ sync_blobs_and_lua_for_conf() {
   lists_in_conf=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.list' "$conf" 2>/dev/null | sort -u)
   for lfp in $lists_in_conf; do
     lfn=$(basename "$lfp")
-    if [ ! -f "$lfp" ]; then
-      if [ "$lfn" = "auto.list" ]; then
-        : > "$lfp"
-      else
-        info "Загрузка списка: $lfn"
-        download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || : > "$lfp"
-      fi
+    lfn=$(_safe_filename "$lfn") || continue
+    if [ "$lfn" = "auto.list" ]; then
+      [ -f "$lfp" ] || : > "$lfp"
+    elif [ ! -s "$lfp" ]; then
+      info "Загрузка списка: $lfn"
+      download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || warn "Не удалось скачать ${lfn}"
     fi
   done
 
   for lst in user.list exclude.list ipset.list ipset_exclude.list google.list auto.list; do
-    if [ ! -f "${ldir}/${lst}" ]; then
-      if [ "$lst" = "auto.list" ]; then
-        : > "${ldir}/${lst}"
-      else
-        download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" 2>/dev/null || : > "${ldir}/${lst}"
-      fi
-    fi
+    case "$lst" in
+      auto.list|user.list|exclude.list)
+        [ -f "${ldir}/${lst}" ] || : > "${ldir}/${lst}"
+        ;;
+      *)
+        if [ ! -s "${ldir}/${lst}" ]; then
+          download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" 2>/dev/null || warn "Не удалось скачать ${lst}"
+        fi
+        ;;
+    esac
   done
 }
 
@@ -2440,17 +2487,25 @@ EOF
 # ---------------------------------------------------------------------------
 # 13. Проверка доступности и автоподбор стратегии
 # ---------------------------------------------------------------------------
+_http_code_ok() {
+  case "$1" in
+    2[0-9][0-9]) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 _diag_probe_url() {
   local label="$1" url="$2" res code t
   if command -v curl >/dev/null 2>&1; then
-    res=$(curl -sIL --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null || echo "000 0")
+    res=$(curl -sI -L --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code} %{time_total}' "$url" 2>/dev/null || true)
     code="${res%% *}"
     t="${res##* }"
-    if [ "$code" != "000" ] && [ -n "$code" ]; then
+    [ -z "$code" ] && code="000"
+    if _http_code_ok "$code"; then
       printf "  %-28s %sHTTP %s%s (%ss)\n" "$label" "$GREEN" "$code" "$NC" "$t"
       return 0
     else
-      printf "  %-28s %sFAIL%s\n" "$label" "$RED" "$NC"
+      printf "  %-28s %sFAIL %s%s\n" "$label" "$RED" "$code" "$NC"
       return 1
     fi
   else
@@ -2501,10 +2556,12 @@ diag_quick_check() {
 }
 
 _diag_probe_yt_ds() {
-  local ok_yt=0 ok_ds=0
+  local ok_yt=0 ok_ds=0 code
   if command -v curl >/dev/null 2>&1; then
-    curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://www.youtube.com" 2>/dev/null && ok_yt=1
-    curl -sIL --connect-timeout 3 --max-time 4 -o /dev/null "https://discord.com" 2>/dev/null && ok_ds=1
+    code=$(curl -sI -L --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://www.youtube.com" 2>/dev/null || true)
+    _http_code_ok "$code" && ok_yt=1
+    code=$(curl -sI -L --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://discord.com" 2>/dev/null || true)
+    _http_code_ok "$code" && ok_ds=1
   else
     _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
     _http_get_stdout "https://discord.com" >/dev/null 2>&1 && ok_ds=1
@@ -2537,19 +2594,19 @@ _diag_bench_zapret2() {
   : > "$res_file"
 
   _bench_z2_restore() {
-    uci set "zapret2.config.NFQWS2_PORTS_TCP=${orig_tcp}" 2>/dev/null || true
-    uci set "zapret2.config.NFQWS2_PORTS_UDP=${orig_udp}" 2>/dev/null || true
+    uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$orig_tcp" 2>/dev/null || true
+    uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$orig_udp" 2>/dev/null || true
     if [ -n "$orig_opt" ]; then
-      uci set "zapret2.config.NFQWS2_OPT=${orig_opt}" 2>/dev/null || true
+      uci_set_val "zapret2.config.NFQWS2_OPT" "$orig_opt" 2>/dev/null || true
     else
-      uci -q delete zapret2.config.NFQWS2_OPT 2>/dev/null || uci set "zapret2.config.NFQWS2_OPT=" 2>/dev/null || true
+      uci -q delete zapret2.config.NFQWS2_OPT 2>/dev/null || uci_set_val "zapret2.config.NFQWS2_OPT" "" 2>/dev/null || true
     fi
     uci commit zapret2 2>/dev/null || true
     [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
   }
   _bench_z2_trap() {
+    trap - INT TERM HUP
     _bench_z2_restore
-    _cleanup_tmpdir
     exit 130
   }
   trap '_bench_z2_trap' INT TERM HUP
@@ -2606,7 +2663,7 @@ _diag_bench_zapret2() {
     _bench_z2_restore
     info "Восстановлен исходный конфиг zapret2."
   fi
-  trap '_cleanup_tmpdir' EXIT INT TERM HUP
+  trap '_on_signal' INT TERM HUP
 }
 
 diag_auto_benchmark() {
@@ -2659,11 +2716,11 @@ diag_auto_benchmark() {
   : > "$res_file"
 
   _bench_restore_trap() {
+    trap - INT TERM HUP
     if [ -f "$orig_bak" ] && [ -n "$conf" ]; then
       cp -f "$orig_bak" "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
     fi
-    _cleanup_tmpdir
     exit 130
   }
   trap '_bench_restore_trap' INT TERM HUP
@@ -2734,7 +2791,7 @@ diag_auto_benchmark() {
     service_restart "$init_s"
     info "Восстановлен исходный конфиг."
   fi
-  trap '_cleanup_tmpdir' EXIT INT TERM HUP
+  trap '_on_signal' INT TERM HUP
 }
 
 menu_diag() {
