@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.26-openwrt
+# Версия: 1.0.27-openwrt
 
-SCRIPT_VERSION="1.0.26-openwrt"
+SCRIPT_VERSION="1.0.27-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3207,12 +3207,20 @@ ws_do_check_tunnel() {
   [ -z "$picked" ] && { warn "Неверный выбор."; return 1; }
 
   info "Проверка Cloudflare trace через ${picked}..."
+  if command -v awg >/dev/null 2>&1 && awg show "$picked" >/dev/null 2>&1; then
+    awg show "$picked" 2>/dev/null | grep -E 'latest handshake|transfer' | sed 's/^/  /' || true
+  elif command -v wg >/dev/null 2>&1 && wg show "$picked" >/dev/null 2>&1; then
+    wg show "$picked" 2>/dev/null | grep -E 'latest handshake|transfer' | sed 's/^/  /' || true
+  fi
   local trace
-  trace=$(curl -fsSL --interface "$picked" --connect-timeout 6 --max-time 15 "https://cloudflare.com/cdn-cgi/trace" 2>/dev/null || echo "")
-  if [ -n "$trace" ]; then
+  if trace=$(curl -4 -fsS -L --interface "$picked" --connect-timeout 6 --max-time 15 "https://cloudflare.com/cdn-cgi/trace" 2>&1); then
     printf '%s\n' "$trace" | grep -E '^(ip|loc|colo|warp)=' | sed 's/^/  /'
   else
     error "Не удалось подключиться через интерфейс ${picked}."
+    [ -n "$trace" ] && printf '  %s\n' "$trace"
+    if [ -z "$(ip -4 route show dev "$picked" 2>/dev/null)" ]; then
+      warn "В основной таблице маршрутизации нет маршрутов через ${picked} (вероятно, выбрано route_allowed_ips=0 для PBR/podkop) — поэтому curl --interface не находит маршрут, даже если хендшейк активен."
+    fi
   fi
 }
 
