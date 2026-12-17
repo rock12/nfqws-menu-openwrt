@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.24-openwrt
+# Версия: 1.0.25-openwrt
 
-SCRIPT_VERSION="1.0.24-openwrt"
+SCRIPT_VERSION="1.0.25-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2929,15 +2929,17 @@ ws_do_install() {
 
 ws_do_register() {
   ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
+  local reg_args=""
   if ws_has_account; then
     warn "Файл аккаунта уже существует: $WS_ACCOUNT_FILE"
     confirm_no "Пересоздать аккаунт WARP?" || return 0
+    reg_args="-fresh"
   fi
   mkdir -p "$WS_DATA_DIR"
   (
     cd "$WS_DATA_DIR" || exit 1
     info "Запуск warpscout register..."
-    if "$WS_BIN" register -o "$WS_ACCOUNT_FILE"; then
+    if "$WS_BIN" register -a "$WS_ACCOUNT_FILE" $reg_args; then
       info "Аккаунт сохранён: $WS_ACCOUNT_FILE"
     else
       error "Ошибка регистрации аккаунта WARP."
