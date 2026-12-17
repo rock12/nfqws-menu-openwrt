@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.25-openwrt
+# Версия: 1.0.26-openwrt
 
-SCRIPT_VERSION="1.0.25-openwrt"
+SCRIPT_VERSION="1.0.26-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2875,7 +2875,7 @@ ws_asset_arch() {
 }
 
 ws_is_installed() { [ -x "$WS_BIN" ]; }
-ws_installed_version() { "$WS_BIN" --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
+ws_installed_version() { "$WS_BIN" version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1; }
 ws_has_account() { [ -s "$WS_ACCOUNT_FILE" ]; }
 ws_has_conf() { [ -s "$WS_CONF_OUT" ]; }
 ws_has_amneziawg_kmod() {
@@ -2989,21 +2989,25 @@ ws_patch_conf_junk() {
 ws_do_scan() {
   ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
   mkdir -p "$WS_DATA_DIR"
+  local use_awg=0
+  ws_has_amneziawg_kmod && use_awg=1
   set -- scan -o "$WS_SCAN_OUT"
   if ws_has_account; then
-    set -- "$@" -a "$WS_ACCOUNT_FILE" -c "$WS_CONF_OUT"
+    set -- "$@" -a "$WS_ACCOUNT_FILE" -conf "$WS_CONF_OUT"
   else
     warn "Аккаунт не найден — будет создан только список эндпоинтов (без .conf)."
   fi
   if ws_load_junk; then
     info "Найдены сохранённые junk-параметры: Jc=${WS_JC} Jmin=${WS_JMIN} Jmax=${WS_JMAX}"
     if confirm_yes "Использовать их при сканировании?"; then
+      use_awg=1
       [ -n "$WS_JC" ]   && set -- "$@" -jc "$WS_JC"
       [ -n "$WS_JMIN" ] && set -- "$@" -jmin "$WS_JMIN"
       [ -n "$WS_JMAX" ] && set -- "$@" -jmax "$WS_JMAX"
       [ -n "$WS_I1" ]   && set -- "$@" -i1 "$WS_I1"
     fi
   fi
+  [ "$use_awg" -eq 1 ] && set -- "$@" -proto awg
   info "Запуск: $WS_BIN $*"
   (
     cd "$WS_DATA_DIR" || exit 1
@@ -4036,7 +4040,7 @@ show_installed() {
     any=1
   fi
   if [ -x /usr/bin/warpscout ]; then
-    v=$(/usr/bin/warpscout --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+    v=$(ws_installed_version)
     printf "  %-22s %s\n" "warpscout" "${CYAN}${v:-installed}${NC}"
     any=1
   fi
