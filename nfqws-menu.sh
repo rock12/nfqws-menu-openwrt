@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.27-openwrt
+# Версия: 1.0.28-openwrt
 
-SCRIPT_VERSION="1.0.27-openwrt"
+SCRIPT_VERSION="1.0.28-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3212,14 +3212,40 @@ ws_do_check_tunnel() {
   elif command -v wg >/dev/null 2>&1 && wg show "$picked" >/dev/null 2>&1; then
     wg show "$picked" 2>/dev/null | grep -E 'latest handshake|transfer' | sed 's/^/  /' || true
   fi
-  local trace
-  if trace=$(curl -4 -fsS -L --interface "$picked" --connect-timeout 6 --max-time 15 "https://cloudflare.com/cdn-cgi/trace" 2>&1); then
+  local trace temp_route=0 test_url="https://cloudflare.com/cdn-cgi/trace"
+  if [ -z "$(ip -4 route show dev "$picked" 2>/dev/null)" ]; then
+    if [ -z "$(ip -4 route show 1.0.0.1/32 2>/dev/null)" ] && ip -4 route add 1.0.0.1/32 dev "$picked" 2>/dev/null; then
+      temp_route=1
+      test_url="https://1.0.0.1/cdn-cgi/trace"
+    fi
+  fi
+
+  _ws_chk_cleanup() {
+    [ "$temp_route" -eq 1 ] && ip -4 route del 1.0.0.1/32 dev "$picked" 2>/dev/null || true
+    temp_route=0
+  }
+  _ws_chk_trap() {
+    trap - INT TERM HUP
+    _ws_chk_cleanup
+    exit 130
+  }
+  trap '_ws_chk_trap' INT TERM HUP
+
+  if trace=$(curl -4 -fsS -L --interface "$picked" --connect-timeout 6 --max-time 15 "$test_url" 2>&1); then
+    _ws_chk_cleanup
+    trap '_on_signal' INT TERM HUP
+    printf '%s\n' "$trace" | grep -E '^(ip|loc|colo|warp)=' | sed 's/^/  /'
+  elif [ "$temp_route" -eq 0 ] && trace=$(curl -4 -fsS --interface "$picked" --connect-timeout 6 --max-time 12 "https://1.0.0.1/cdn-cgi/trace" 2>&1); then
+    _ws_chk_cleanup
+    trap '_on_signal' INT TERM HUP
     printf '%s\n' "$trace" | grep -E '^(ip|loc|colo|warp)=' | sed 's/^/  /'
   else
+    _ws_chk_cleanup
+    trap '_on_signal' INT TERM HUP
     error "Не удалось подключиться через интерфейс ${picked}."
     [ -n "$trace" ] && printf '  %s\n' "$trace"
     if [ -z "$(ip -4 route show dev "$picked" 2>/dev/null)" ]; then
-      warn "В основной таблице маршрутизации нет маршрутов через ${picked} (вероятно, выбрано route_allowed_ips=0 для PBR/podkop) — поэтому curl --interface не находит маршрут, даже если хендшейк активен."
+      warn "В основной таблице маршрутизации нет маршрутов через ${picked} (route_allowed_ips=0 для PBR/podkop)."
     fi
   fi
 }
