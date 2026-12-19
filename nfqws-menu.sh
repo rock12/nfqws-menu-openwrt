@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.31-openwrt
+# Версия: 1.0.32-openwrt
 
-SCRIPT_VERSION="1.0.31-openwrt"
+SCRIPT_VERSION="1.0.32-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3185,7 +3185,11 @@ ws_do_scan() {
   ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
   mkdir -p "$WS_DATA_DIR"
   local use_awg=0
-  ws_has_amneziawg_kmod && use_awg=1
+  if ws_has_amneziawg_kmod; then
+    use_awg=1
+  elif confirm_yes "kmod-amneziawg не обнаружен. Всё равно сканировать в режиме AWG (-proto awg)?"; then
+    use_awg=1
+  fi
   set -- scan -o "$WS_SCAN_OUT"
   if ws_has_account; then
     set -- "$@" -a "$WS_ACCOUNT_FILE" -conf "$WS_CONF_OUT"
@@ -3204,6 +3208,7 @@ ws_do_scan() {
   fi
   [ "$use_awg" -eq 1 ] && set -- "$@" -proto awg
   info "Запуск: $WS_BIN $*"
+  trap ':' INT
   (
     cd "$WS_DATA_DIR" || exit 1
     if "$WS_BIN" "$@"; then
@@ -3214,7 +3219,8 @@ ws_do_scan() {
       error "Сканирование завершилось с ошибкой."
       exit 1
     fi
-  )
+  ) || true
+  trap '_on_signal' INT TERM HUP
 }
 
 ws_do_find_junk() {
