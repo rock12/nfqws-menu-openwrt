@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.29-openwrt
+# Версия: 1.0.30-openwrt
 
-SCRIPT_VERSION="1.0.29-openwrt"
+SCRIPT_VERSION="1.0.30-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2076,101 +2076,116 @@ menu_ipset() {
   tmp_ip="${TMPDIR}/ipset.tmp"
   mkdir -p "$ldir"
 
-  echo
-  printf '%s\n' "${BOLD}── ${LBL_M3} (${ldir}) ──${NC}"
-  echo "  1) Flowseal (zapret-discord-youtube: ipset-service.txt → ipset.list)"
-  echo "  2) Стандартный IPSet от nfqws-keenetic / nfqws2-keenetic"
-  echo "  3) ipset.list + ipset_exclude.list (из rndnaame/nfqws-menu)"
-  echo "  4) ipset_as.list (AS-диапазоны)"
-  echo "  5) ipset_cf_full.list (Cloudflare полный)"
-  echo "  6) ipset_discord.list (Discord)"
-  echo "  7) ipset_cloudflare.list (Cloudflare)"
-  echo "  8) ipset_amazon.list (Amazon / AWS)"
-  echo "  9) ipset_roblox.list (Roblox)"
-  echo " 10) ipset_ovh.list (OVH)"
-  echo " 11) ipset_do.list (DigitalOcean)"
-  echo " 12) ipset_c.list (доп. диапазоны)"
-  echo " 13) Обновить все ipset_*.list из rndnaame/nfqws-menu"
-  echo "  0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  case "$CHOICE" in
-    1)
-      if download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt" "$tmp_ip"; then
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M3} (${ldir}) ──${NC}"
+    echo "  1) Flowseal (zapret-discord-youtube: ipset-service.txt → ipset.list)"
+    echo "  2) Стандартный IPSet от nfqws-keenetic / nfqws2-keenetic"
+    echo "  3) ipset.list + ipset_exclude.list (из rndnaame/nfqws-menu)"
+    echo "  4) ipset_as.list (AS-диапазоны)"
+    echo "  5) ipset_cf_full.list (Cloudflare полный)"
+    echo "  6) ipset_discord.list (Discord)"
+    echo "  7) ipset_cloudflare.list (Cloudflare)"
+    echo "  8) ipset_amazon.list (Amazon / AWS)"
+    echo "  9) ipset_roblox.list (Roblox)"
+    echo " 10) ipset_ovh.list (OVH)"
+    echo " 11) ipset_do.list (DigitalOcean)"
+    echo " 12) ipset_c.list (доп. диапазоны)"
+    echo " 13) Обновить все ipset_*.list из rndnaame/nfqws-menu"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        if download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/refs/heads/main/.service/ipset-service.txt" "$tmp_ip"; then
+          backup_file "${ldir}/ipset.list"
+          awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
+          info "Flowseal IPSet записан в ${ldir}/ipset.list"
+          service_restart "$init_s"
+        else
+          error "Ошибка загрузки Flowseal IPSet"
+        fi
+        pause
+        ;;
+      2)
+        [ "$ver" = "1" ] && std_url="https://raw.githubusercontent.com/nfqws/nfqws-keenetic/master/etc/nfqws/ipset.list" \
+                         || std_url="https://raw.githubusercontent.com/nfqws/nfqws2-keenetic/master/etc/nfqws2/lists/ipset.list"
+        if download_file "$std_url" "$tmp_ip"; then
+          backup_file "${ldir}/ipset.list"
+          awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
+          info "Стандартный IPSet записан в ${ldir}/ipset.list"
+          service_restart "$init_s"
+        else
+          error "Ошибка загрузки стандартного IPSet"
+        fi
+        pause
+        ;;
+      3)
         backup_file "${ldir}/ipset.list"
-        awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
-        info "Flowseal IPSet записан в ${ldir}/ipset.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset.list" "${ldir}/ipset.list" && info "ipset.list обновлён" || error "Ошибка загрузки ipset.list"
+        backup_file "${ldir}/ipset_exclude.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_exclude.list" "${ldir}/ipset_exclude.list" && info "ipset_exclude.list обновлён" || warn "Ошибка ipset_exclude.list"
         service_restart "$init_s"
-      else
-        error "Ошибка загрузки Flowseal IPSet"
-      fi
-      ;;
-    2)
-      [ "$ver" = "1" ] && std_url="https://raw.githubusercontent.com/nfqws/nfqws-keenetic/master/etc/nfqws/ipset.list" \
-                       || std_url="https://raw.githubusercontent.com/nfqws/nfqws2-keenetic/master/etc/nfqws2/lists/ipset.list"
-      if download_file "$std_url" "$tmp_ip"; then
-        backup_file "${ldir}/ipset.list"
-        awk '!/^[[:space:]]*([#;]|$)/ {gsub(/[ \t\r]+$/, ""); if ($0 != "") print}' "$tmp_ip" > "${ldir}/ipset.list"
-        info "Стандартный IPSet записан в ${ldir}/ipset.list"
+        pause
+        ;;
+      4)
+        backup_file "${ldir}/ipset_as.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_as.list" "${ldir}/ipset_as.list" && info "ipset_as.list обновлён" || error "Ошибка загрузки"
         service_restart "$init_s"
-      else
-        error "Ошибка загрузки стандартного IPSet"
-      fi
-      ;;
-    3)
-      backup_file "${ldir}/ipset.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset.list" "${ldir}/ipset.list" && info "ipset.list обновлён" || error "Ошибка загрузки ipset.list"
-      backup_file "${ldir}/ipset_exclude.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_exclude.list" "${ldir}/ipset_exclude.list" && info "ipset_exclude.list обновлён" || warn "Ошибка ipset_exclude.list"
-      service_restart "$init_s"
-      ;;
-    4)
-      backup_file "${ldir}/ipset_as.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_as.list" "${ldir}/ipset_as.list" && info "ipset_as.list обновлён" || error "Ошибка загрузки"
-      service_restart "$init_s"
-      ;;
-    5)
-      backup_file "${ldir}/ipset_cf_full.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_cf_full.list" "${ldir}/ipset_cf_full.list" && info "ipset_cf_full.list загружен" || error "Ошибка загрузки"
-      ;;
-    6)
-      backup_file "${ldir}/ipset_discord.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_discord.list" "${ldir}/ipset_discord.list" && info "ipset_discord.list загружен" || error "Ошибка загрузки"
-      ;;
-    7)
-      backup_file "${ldir}/ipset_cloudflare.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_cloudflare.list" "${ldir}/ipset_cloudflare.list" && info "ipset_cloudflare.list загружен" || error "Ошибка загрузки"
-      ;;
-    8)
-      backup_file "${ldir}/ipset_amazon.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_amazon.list" "${ldir}/ipset_amazon.list" && info "ipset_amazon.list загружен" || error "Ошибка загрузки"
-      ;;
-    9)
-      backup_file "${ldir}/ipset_roblox.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_roblox.list" "${ldir}/ipset_roblox.list" && info "ipset_roblox.list загружен" || error "Ошибка загрузки"
-      ;;
-    10)
-      backup_file "${ldir}/ipset_ovh.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_ovh.list" "${ldir}/ipset_ovh.list" && info "ipset_ovh.list загружен" || error "Ошибка загрузки"
-      ;;
-    11)
-      backup_file "${ldir}/ipset_do.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_do.list" "${ldir}/ipset_do.list" && info "ipset_do.list загружен" || error "Ошибка загрузки"
-      ;;
-    12)
-      backup_file "${ldir}/ipset_c.list"
-      download_file "${RAW_BASE}/strategies/lists/ipset_c.list" "${ldir}/ipset_c.list" && info "ipset_c.list загружен" || error "Ошибка загрузки"
-      ;;
-    13)
-      local ipf
-      for ipf in ipset.list ipset_exclude.list ipset_as.list ipset_cf_full.list ipset_cloudflare.list ipset_discord.list ipset_amazon.list ipset_roblox.list ipset_ovh.list ipset_do.list ipset_c.list; do
-        backup_file "${ldir}/${ipf}"
-        download_file "${RAW_BASE}/strategies/lists/${ipf}" "${ldir}/${ipf}" && info "${ipf} обновлён" || warn "Ошибка загрузки ${ipf}"
-      done
-      service_restart "$init_s"
-      ;;
-    0|00|"") return 0 ;;
-    *) warn "Неверный выбор." ;;
-  esac
+        pause
+        ;;
+      5)
+        backup_file "${ldir}/ipset_cf_full.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_cf_full.list" "${ldir}/ipset_cf_full.list" && info "ipset_cf_full.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      6)
+        backup_file "${ldir}/ipset_discord.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_discord.list" "${ldir}/ipset_discord.list" && info "ipset_discord.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      7)
+        backup_file "${ldir}/ipset_cloudflare.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_cloudflare.list" "${ldir}/ipset_cloudflare.list" && info "ipset_cloudflare.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      8)
+        backup_file "${ldir}/ipset_amazon.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_amazon.list" "${ldir}/ipset_amazon.list" && info "ipset_amazon.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      9)
+        backup_file "${ldir}/ipset_roblox.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_roblox.list" "${ldir}/ipset_roblox.list" && info "ipset_roblox.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      10)
+        backup_file "${ldir}/ipset_ovh.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_ovh.list" "${ldir}/ipset_ovh.list" && info "ipset_ovh.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      11)
+        backup_file "${ldir}/ipset_do.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_do.list" "${ldir}/ipset_do.list" && info "ipset_do.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      12)
+        backup_file "${ldir}/ipset_c.list"
+        download_file "${RAW_BASE}/strategies/lists/ipset_c.list" "${ldir}/ipset_c.list" && info "ipset_c.list загружен" || error "Ошибка загрузки"
+        pause
+        ;;
+      13)
+        local ipf
+        for ipf in ipset.list ipset_exclude.list ipset_as.list ipset_cf_full.list ipset_cloudflare.list ipset_discord.list ipset_amazon.list ipset_roblox.list ipset_ovh.list ipset_do.list ipset_c.list; do
+          backup_file "${ldir}/${ipf}"
+          download_file "${RAW_BASE}/strategies/lists/${ipf}" "${ldir}/${ipf}" && info "${ipf} обновлён" || warn "Ошибка загрузки ${ipf}"
+        done
+        service_restart "$init_s"
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -2232,48 +2247,52 @@ menu_doh_bypass() {
   filt_name="dns_filter_nfqws${ver}"
   tmp_f="${TMPDIR}/${filt_name}"
 
-  echo
-  printf '%s\n' "${BOLD}── ${LBL_M5} (nfqws${ver}) ──${NC}"
-  echo "  1) Добавить/обновить правило обхода DoT/DoH в NFQWS_ARGS_CUSTOM"
-  echo "  2) Удалить правило обхода DoT/DoH (если добавлялось)"
-  echo "  0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  case "$CHOICE" in
-    1)
-      if ! download_file "${RAW_BASE}/strategies/${filt_name}" "$tmp_f"; then
-        error "Не удалось скачать ${filt_name}."
-        return 1
-      fi
-      tr -d '\r' < "$tmp_f" > "${tmp_f}.lf"
-      mv -f "${tmp_f}.lf" "$tmp_f"
-      adapt_conf_paths_openwrt "$tmp_f"
-      backup_file "$conf"
-      # Удаляем старый блок если есть и убираем хвостовые пустые строки
-      if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
-        sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
-      fi
-      _trim_trailing_blank_lines "$conf"
-      {
-        [ -s "$conf" ] && echo ""
-        echo "# BEGIN nfqws-menu DoT/DoH"
-        cat "$tmp_f"
-        echo "# END nfqws-menu DoT/DoH"
-      } >> "$conf"
-      info "Правило DoT/DoH добавлено в $conf"
-      service_restart "$init_s"
-      ;;
-    2)
-      backup_file "$conf"
-      if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
-        sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
-      fi
-      _trim_trailing_blank_lines "$conf"
-      info "Блок DoT/DoH удалён из $conf"
-      service_restart "$init_s"
-      ;;
-    0|00|"") return 0 ;;
-    *) warn "Неверный выбор." ;;
-  esac
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M5} (nfqws${ver}) ──${NC}"
+    echo "  1) Добавить/обновить правило обхода DoT/DoH в NFQWS_ARGS_CUSTOM"
+    echo "  2) Удалить правило обхода DoT/DoH (если добавлялось)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        if ! download_file "${RAW_BASE}/strategies/${filt_name}" "$tmp_f"; then
+          error "Не удалось скачать ${filt_name}."
+          pause
+          continue
+        fi
+        tr -d '\r' < "$tmp_f" > "${tmp_f}.lf"
+        mv -f "${tmp_f}.lf" "$tmp_f"
+        adapt_conf_paths_openwrt "$tmp_f"
+        backup_file "$conf"
+        if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+        fi
+        _trim_trailing_blank_lines "$conf"
+        {
+          [ -s "$conf" ] && echo ""
+          echo "# BEGIN nfqws-menu DoT/DoH"
+          cat "$tmp_f"
+          echo "# END nfqws-menu DoT/DoH"
+        } >> "$conf"
+        info "Правило DoT/DoH добавлено в $conf"
+        service_restart "$init_s"
+        pause
+        ;;
+      2)
+        backup_file "$conf"
+        if grep -q '# BEGIN nfqws-menu DoT/DoH' "$conf" 2>/dev/null && grep -q '# END nfqws-menu DoT/DoH' "$conf" 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu DoT\/DoH/,/# END nfqws-menu DoT\/DoH/d' "$conf"
+        fi
+        _trim_trailing_blank_lines "$conf"
+        info "Блок DoT/DoH удалён из $conf"
+        service_restart "$init_s"
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -2289,73 +2308,81 @@ menu_blobs() {
 
   ensure_blobs_sha256sums || { error "Не удалось загрузить SHA256SUMS для blobs."; return 1; }
 
-  # Находим текущие .bin в конфиге
-  local cur_bins i=0 b map=""
-  cur_bins=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.bin' "$conf" 2>/dev/null | sort -u)
-  if [ -z "$cur_bins" ]; then
-    warn "В конфиге $conf не найдены ссылки на .bin blobs."
-    return 0
-  fi
+  while :; do
+    # Находим текущие .bin в конфиге
+    local cur_bins i=0 b map=""
+    cur_bins=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.bin' "$conf" 2>/dev/null | sort -u)
+    if [ -z "$cur_bins" ]; then
+      warn "В конфиге $conf не найдены ссылки на .bin blobs."
+      return 0
+    fi
 
-  echo
-  printf '%s\n' "${BOLD}── Текущие .bin в ${conf} ──${NC}"
-  for b in $cur_bins; do
-    i=$((i + 1))
-    map="${map}${i}|${b}
+    echo
+    printf '%s\n' "${BOLD}── Текущие .bin в ${conf} ──${NC}"
+    for b in $cur_bins; do
+      i=$((i + 1))
+      map="${map}${i}|${b}
 "
-    printf "  %2d) %s\n" "$i" "$b"
-  done
-  echo "   0) ${LBL_BACK}"
-  read_menu "Какой blob заменить [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
+      printf "  %2d) %s\n" "$i" "$b"
+    done
+    echo "   0) ${LBL_BACK}"
+    read_menu "Какой blob заменить [0]: " || return 0
+    [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
 
-  local target_path
-  target_path=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
-  [ -z "$target_path" ] && { warn "Неверный выбор."; return 1; }
+    local target_path
+    target_path=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+    [ -z "$target_path" ] && { warn "Неверный выбор."; pause; continue; }
 
-  # Список доступных blobs из SHA256SUMS
-  local avail j=0 amap="" ab
-  avail=$(awk '{f=$2; sub(/^.*\//,"",f); if (f ~ /\.bin$/) print f}' "$BLOBS_SUMS_CACHE" | sort -u)
-  echo
-  printf '%s\n' "${BOLD}── Доступные blobs в репозитории ──${NC}"
-  for ab in $avail; do
-    j=$((j + 1))
-    amap="${amap}${j}|${ab}
+    # Список доступных blobs из SHA256SUMS
+    local avail j=0 amap="" ab
+    avail=$(awk '{f=$2; sub(/^.*\//,"",f); if (f ~ /\.bin$/) print f}' "$BLOBS_SUMS_CACHE" | sort -u)
+    echo
+    printf '%s\n' "${BOLD}── Доступные blobs в репозитории ──${NC}"
+    for ab in $avail; do
+      j=$((j + 1))
+      amap="${amap}${j}|${ab}
 "
-    printf "  %2d) %s\n" "$j" "$ab"
-  done
-  echo "   0) Отмена"
-  read_menu "Выберите новый blob [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
+      printf "  %2d) %s\n" "$j" "$ab"
+    done
+    echo "   0) Отмена"
+    read_menu "Выберите новый blob [0]: " || return 0
+    [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && continue
 
-  local new_name new_path
-  new_name=$(printf '%s' "$amap" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
-  [ -z "$new_name" ] && { warn "Неверный выбор."; return 1; }
-  new_path="${bdir}/${new_name}"
+    local new_name new_path
+    new_name=$(printf '%s' "$amap" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+    [ -z "$new_name" ] && { warn "Неверный выбор."; pause; continue; }
+    new_path="${bdir}/${new_name}"
 
-  if [ ! -s "$new_path" ]; then
-    local expected_sum got_sum tmp_blob="${TMPDIR}/${new_name}"
-    info "Скачивание ${new_name}..."
-    download_file "${RAW_BASE}/strategies/blobs/${new_name}" "$tmp_blob" || { error "Ошибка загрузки."; return 1; }
-    if [ -s "$BLOBS_SUMS_CACHE" ]; then
-      expected_sum=$(awk -v fn="$new_name" '{f=$2; sub(/^.*\//,"",f); if (f == fn) {print $1; exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null)
-      if [ -n "$expected_sum" ]; then
-        got_sum=$(file_sha256 "$tmp_blob" 2>/dev/null || true)
-        if [ -n "$got_sum" ] && [ "$got_sum" != "$expected_sum" ]; then
-          rm -f "$tmp_blob" 2>/dev/null || true
-          error "SHA256 не совпадает для ${new_name} (ожидалось ${expected_sum}, получено ${got_sum})."
-          return 1
+    if [ ! -s "$new_path" ]; then
+      local expected_sum got_sum tmp_blob="${TMPDIR}/${new_name}"
+      info "Скачивание ${new_name}..."
+      if ! download_file "${RAW_BASE}/strategies/blobs/${new_name}" "$tmp_blob"; then
+        error "Ошибка загрузки."
+        pause
+        continue
+      fi
+      if [ -s "$BLOBS_SUMS_CACHE" ]; then
+        expected_sum=$(awk -v fn="$new_name" '{f=$2; sub(/^.*\//,"",f); if (f == fn) {print $1; exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null)
+        if [ -n "$expected_sum" ]; then
+          got_sum=$(file_sha256 "$tmp_blob" 2>/dev/null || true)
+          if [ -n "$got_sum" ] && [ "$got_sum" != "$expected_sum" ]; then
+            rm -f "$tmp_blob" 2>/dev/null || true
+            error "SHA256 не совпадает для ${new_name} (ожидалось ${expected_sum}, получено ${got_sum})."
+            pause
+            continue
+          fi
         fi
       fi
+      mkdir -p "$bdir" 2>/dev/null || true
+      mv -f "$tmp_blob" "$new_path" 2>/dev/null || { cp -f "$tmp_blob" "$new_path" && rm -f "$tmp_blob"; }
     fi
-    mkdir -p "$bdir" 2>/dev/null || true
-    mv -f "$tmp_blob" "$new_path" 2>/dev/null || { cp -f "$tmp_blob" "$new_path" && rm -f "$tmp_blob"; }
-  fi
 
-  backup_file "$conf"
-  sed -i "s|${target_path}|${new_path}|g" "$conf"
-  info "Заменено: $(basename "$target_path") → ${new_name}"
-  service_restart "$init_s"
+    backup_file "$conf"
+    sed -i "s|${target_path}|${new_path}|g" "$conf"
+    info "Заменено: $(basename "$target_path") → ${new_name}"
+    service_restart "$init_s"
+    pause
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -2456,138 +2483,151 @@ menu_hosts() {
     return 1
   fi
 
-  echo
-  printf '%s\n' "${BOLD}Какие записи добавить в /etc/hosts (можно через запятую или все)?${NC}"
-  local i=1 sec all_num
-  while IFS= read -r sec || [ -n "$sec" ]; do
-    printf "  %d) #%s\n" "$i" "$sec"
-    i=$((i + 1))
-  done < "$sec_file"
-  all_num=$i
-  printf "  %d) Все\n" "$all_num"
-  printf "  %s77) Проверить и удалить мёртвые (/etc/hosts)%s\n" "$YELLOW" "$NC"
-  printf "  %s88) Удалить записи%s\n" "$RED" "$NC"
-  printf "  %s99) Просмотреть записи%s\n" "$YELLOW" "$NC"
-  echo "  0) ${LBL_BACK}"
-  printf '%s\n' "${DIM}────────────────────────────────────────────────────────${NC}"
-  read_menu "Выберите варианты [0]: " || return 0
-  [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] || [ "$CHOICE" = "00" ] && return 0
-
-  local c want_clean=0 want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
-  case $- in *f*) _had_f=1 ;; esac
-  set -f
-  for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
-    case "$c" in
-      77) want_clean=1 ;;
-      99) want_view=1 ;;
-      88) want_del=1 ;;
-      "$all_num") want_all=1 ;;
-      *[!0-9]*|"") ;;
-      *) picked_nums="${picked_nums} ${c}" ;;
-    esac
-  done
-  [ "$_had_f" -eq 0 ] && set +f
-
-  if [ "$want_clean" -eq 1 ]; then
-    hosts_cleanup_dead_openwrt
-    return $?
-  fi
-
-  if [ "$want_view" -eq 1 ]; then
+  while :; do
     echo
-    printf '%s\n' "${BOLD}${YELLOW}Текущие записи nfqws-menu в /etc/hosts:${NC}"
-    if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
-      sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
-        grep -v '^#' | grep -v '^[[:space:]]*$' | \
-        awk '{printf "  %-40s -> %s\n", $2, $1}'
-    else
-      printf "  %s— записей нет —%s\n" "$DIM" "$NC"
-    fi
-    return 0
-  fi
+    printf '%s\n' "${BOLD}Какие записи добавить в /etc/hosts (можно через запятую или все)?${NC}"
+    local i=1 sec all_num
+    while IFS= read -r sec || [ -n "$sec" ]; do
+      printf "  %d) #%s\n" "$i" "$sec"
+      i=$((i + 1))
+    done < "$sec_file"
+    all_num=$i
+    printf "  %d) Все\n" "$all_num"
+    printf "  %s77) Проверить и удалить мёртвые (/etc/hosts)%s\n" "$YELLOW" "$NC"
+    printf "  %s88) Удалить записи%s\n" "$RED" "$NC"
+    printf "  %s99) Просмотреть записи%s\n" "$YELLOW" "$NC"
+    echo "  0) ${LBL_BACK}"
+    printf '%s\n' "${DIM}────────────────────────────────────────────────────────${NC}"
+    read_menu "Выберите варианты [0]: " || return 0
+    [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] || [ "$CHOICE" = "00" ] && return 0
 
-  if [ "$want_del" -eq 1 ]; then
+    local c want_clean=0 want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
+    case $- in *f*) _had_f=1 ;; esac
+    set -f
+    for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
+      case "$c" in
+        77) want_clean=1 ;;
+        99) want_view=1 ;;
+        88) want_del=1 ;;
+        "$all_num") want_all=1 ;;
+        *[!0-9]*|"") ;;
+        *) picked_nums="${picked_nums} ${c}" ;;
+      esac
+    done
+    [ "$_had_f" -eq 0 ] && set +f
+
+    if [ "$want_clean" -eq 1 ]; then
+      hosts_cleanup_dead_openwrt || true
+      pause
+      continue
+    fi
+
+    if [ "$want_view" -eq 1 ]; then
+      echo
+      printf '%s\n' "${BOLD}${YELLOW}Текущие записи nfqws-menu в /etc/hosts:${NC}"
+      if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+        sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
+          grep -v '^#' | grep -v '^[[:space:]]*$' | \
+          awk '{printf "  %-40s -> %s\n", $2, $1}'
+      else
+        printf "  %s— записей нет —%s\n" "$DIM" "$NC"
+      fi
+      pause
+      continue
+    fi
+
+    if [ "$want_del" -eq 1 ]; then
+      backup_file /etc/hosts
+      if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+        sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
+      fi
+      /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+      info "Блок nfqws-menu удалён из /etc/hosts."
+      pause
+      continue
+    fi
+
+    if [ "$want_all" -eq 1 ]; then
+      cp -f "$tmp_h" "$sel_file"
+    else
+      if [ -z "$picked_nums" ]; then
+        warn "Ничего не выбрано."
+        pause
+        continue
+      fi
+      awk -v nums="$picked_nums" '
+        BEGIN {
+          n = split(nums, arr, " ")
+          for (i = 1; i <= n; i++) if (arr[i] != "") want[arr[i] + 0] = 1
+          sec = 0
+        }
+        /^#/ {
+          name = $0
+          sub(/^#+[ \t]*/, "", name)
+          gsub(/[ \t]+$/, "", name)
+          if (name != "") sec++
+          if (want[sec]) print $0
+          next
+        }
+        want[sec] && $0 !~ /^[[:space:]]*$/ { print $0 }
+      ' "$tmp_h" > "$sel_file"
+    fi
+
+    if [ ! -s "$sel_file" ]; then
+      warn "Выбранные секции пусты."
+      pause
+      continue
+    fi
+
+    local pairs_raw="${TMPDIR}/hosts_pairs.txt" pairs_alive="${TMPDIR}/hosts_alive.txt" pairs_uniq="${TMPDIR}/hosts_uniq.txt"
+    awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' "$sel_file" > "$pairs_raw"
+    if [ ! -s "$pairs_raw" ]; then
+      warn "В выбранных секциях нет записей вида IP домен."
+      pause
+      continue
+    fi
+
+    : > "$pairs_alive"
+    echo
+    info "Проверка записей (HTTPS + SNI, не DNS)..."
+    local ip domain alive_n=0 skip_n=0
+    while IFS="$(printf '\t')" read -r ip domain || [ -n "$ip" ]; do
+      [ -z "$ip" ] || [ -z "$domain" ] && continue
+      if hosts_probe_alive "$ip" "$domain"; then
+        alive_n=$((alive_n + 1))
+        printf '  %sOK%s   %-40s → %s (%s)\n' "$GREEN" "$NC" "$domain" "$ip" "$HOSTS_PROBE_CODE"
+        printf '%s\t%s\n' "$ip" "$domain" >> "$pairs_alive"
+      else
+        skip_n=$((skip_n + 1))
+        printf '  %sSKIP%s %-40s → %s (%s)\n' "$DIM" "$NC" "$domain" "$ip" "${HOSTS_PROBE_CODE:-000}"
+      fi
+    done < "$pairs_raw"
+
+    if [ ! -s "$pairs_alive" ]; then
+      warn "Нет живых записей для добавления (пропущено: ${skip_n})."
+      pause
+      continue
+    fi
+
+    awk -F '\t' '!seen[$2]++ { print $1 " " $2 }' "$pairs_alive" > "$pairs_uniq"
+    local cnt
+    cnt=$(wc -l < "$pairs_uniq" | tr -d ' ')
+    info "К добавлению: ${cnt} (живых пар: ${alive_n}, пропущено: ${skip_n})"
+    confirm_yes "Добавить проверенные записи (${cnt}) в /etc/hosts?" || continue
+
     backup_file /etc/hosts
     if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
     fi
+    {
+      echo "# BEGIN nfqws-menu hosts"
+      cat "$pairs_uniq"
+      echo "# END nfqws-menu hosts"
+    } >> /etc/hosts
     /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
-    info "Блок nfqws-menu удалён из /etc/hosts."
-    return 0
-  fi
-
-  if [ "$want_all" -eq 1 ]; then
-    cp -f "$tmp_h" "$sel_file"
-  else
-    [ -z "$picked_nums" ] && { warn "Ничего не выбрано."; return 1; }
-    awk -v nums="$picked_nums" '
-      BEGIN {
-        n = split(nums, arr, " ")
-        for (i = 1; i <= n; i++) if (arr[i] != "") want[arr[i] + 0] = 1
-        sec = 0
-      }
-      /^#/ {
-        name = $0
-        sub(/^#+[ \t]*/, "", name)
-        gsub(/[ \t]+$/, "", name)
-        if (name != "") sec++
-        if (want[sec]) print $0
-        next
-      }
-      want[sec] && $0 !~ /^[[:space:]]*$/ { print $0 }
-    ' "$tmp_h" > "$sel_file"
-  fi
-
-  if [ ! -s "$sel_file" ]; then
-    warn "Выбранные секции пусты."
-    return 1
-  fi
-
-  local pairs_raw="${TMPDIR}/hosts_pairs.txt" pairs_alive="${TMPDIR}/hosts_alive.txt" pairs_uniq="${TMPDIR}/hosts_uniq.txt"
-  awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' "$sel_file" > "$pairs_raw"
-  if [ ! -s "$pairs_raw" ]; then
-    warn "В выбранных секциях нет записей вида IP домен."
-    return 1
-  fi
-
-  : > "$pairs_alive"
-  echo
-  info "Проверка записей (HTTPS + SNI, не DNS)..."
-  local ip domain alive_n=0 skip_n=0
-  while IFS="$(printf '\t')" read -r ip domain || [ -n "$ip" ]; do
-    [ -z "$ip" ] || [ -z "$domain" ] && continue
-    if hosts_probe_alive "$ip" "$domain"; then
-      alive_n=$((alive_n + 1))
-      printf '  %sOK%s   %-40s → %s (%s)\n' "$GREEN" "$NC" "$domain" "$ip" "$HOSTS_PROBE_CODE"
-      printf '%s\t%s\n' "$ip" "$domain" >> "$pairs_alive"
-    else
-      skip_n=$((skip_n + 1))
-      printf '  %sSKIP%s %-40s → %s (%s)\n' "$DIM" "$NC" "$domain" "$ip" "${HOSTS_PROBE_CODE:-000}"
-    fi
-  done < "$pairs_raw"
-
-  if [ ! -s "$pairs_alive" ]; then
-    warn "Нет живых записей для добавления (пропущено: ${skip_n})."
-    return 0
-  fi
-
-  awk -F '\t' '!seen[$2]++ { print $1 " " $2 }' "$pairs_alive" > "$pairs_uniq"
-  local cnt
-  cnt=$(wc -l < "$pairs_uniq" | tr -d ' ')
-  info "К добавлению: ${cnt} (живых пар: ${alive_n}, пропущено: ${skip_n})"
-  confirm_yes "Добавить проверенные записи (${cnt}) в /etc/hosts?" || return 0
-
-  backup_file /etc/hosts
-  if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
-    sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
-  fi
-  {
-    echo "# BEGIN nfqws-menu hosts"
-    cat "$pairs_uniq"
-    echo "# END nfqws-menu hosts"
-  } >> /etc/hosts
-  /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
-  info "/etc/hosts обновлён (записей: ${cnt}), dnsmasq перезагружен."
+    info "/etc/hosts обновлён (записей: ${cnt}), dnsmasq перезагружен."
+    pause
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -2597,25 +2637,26 @@ menu_gamefilter() {
   local conf="/etc/nfqws2/nfqws2.conf" init_s="/etc/init.d/nfqws2-keenetic"
   [ -f "$conf" ] || { error "Конфиг $conf не найден (Game Filter поддерживается для nfqws2)."; return 1; }
 
-  local gf_status="выключен"
-  grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && gf_status="${GREEN}включён${NC}"
+  while :; do
+    local gf_status="выключен"
+    grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && gf_status="${GREEN}включён${NC}"
 
-  echo
-  printf '%s\n' "${BOLD}── ${LBL_M10} ──${NC}"
-  printf "  Статус: %s\n\n" "$gf_status"
-  echo "  1) Включить Game Filter (TCP/UDP 1024-65535 для ipset.list)"
-  echo "  2) Выключить Game Filter (вернуть стандартные порты)"
-  echo "  0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  case "$CHOICE" in
-    1)
-      backup_file "$conf"
-      if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
-        sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
-      fi
-      _trim_trailing_blank_lines "$conf"
-      [ -s "$conf" ] && printf '\n' >> "$conf"
-      cat >> "$conf" <<'EOF'
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M10} ──${NC}"
+    printf "  Статус: %s\n\n" "$gf_status"
+    echo "  1) Включить Game Filter (TCP/UDP 1024-65535 для ipset.list)"
+    echo "  2) Выключить Game Filter (вернуть стандартные порты)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        backup_file "$conf"
+        if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+        fi
+        _trim_trailing_blank_lines "$conf"
+        [ -s "$conf" ] && printf '\n' >> "$conf"
+        cat >> "$conf" <<'EOF'
 # BEGIN nfqws-menu GameFilter
 NFQWS_BASE_ARGS="${NFQWS_BASE_ARGS} --blob=gf_tls:@/etc/nfqws2/blobs/tls_clienthello_4pda_to.bin --blob=gf_game:@/etc/nfqws2/blobs/quic_initial_4pda_to.bin"
 NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
@@ -2639,22 +2680,25 @@ TCP_PORTS=80,443,1024:65535
 UDP_PORTS=443,1024:65535
 # END nfqws-menu GameFilter
 EOF
-      sync_blobs_and_lua_for_conf "$conf" "2"
-      service_restart "$init_s"
-      info "Game Filter включён (TCP/UDP 1024-65535), сервис перезапущен."
-      ;;
-    2)
-      backup_file "$conf"
-      if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
-        sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
-      fi
-      _trim_trailing_blank_lines "$conf"
-      service_restart "$init_s"
-      info "Game Filter выключен, восстановлены порты из стратегии."
-      ;;
-    0|00|"") return 0 ;;
-    *) warn "Неверный выбор." ;;
-  esac
+        sync_blobs_and_lua_for_conf "$conf" "2"
+        service_restart "$init_s"
+        info "Game Filter включён (TCP/UDP 1024-65535), сервис перезапущен."
+        pause
+        ;;
+      2)
+        backup_file "$conf"
+        if grep -q '# BEGIN nfqws-menu GameFilter' "$conf" 2>/dev/null && grep -q '# END nfqws-menu GameFilter' "$conf" 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+        fi
+        _trim_trailing_blank_lines "$conf"
+        service_restart "$init_s"
+        info "Game Filter выключен, восстановлены порты из стратегии."
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -4072,54 +4116,61 @@ menu_service() {
 # ---------------------------------------------------------------------------
 menu_remove() {
   local s
-  echo
-  printf '%s\n' "${BOLD}── ${LBL_M88} ──${NC}"
-  echo "  1) Удалить nfqws-keenetic (v1)"
-  echo "  2) Удалить nfqws2-keenetic (v2)"
-  echo "  3) Удалить nfqws-keenetic-web"
-  echo "  4) Удалить warpscout"
-  echo "  5) Удалить всё (nfqws + web + warpscout)"
-  echo "  0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  case "$CHOICE" in
-    1)
-      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
-      /etc/init.d/nfqws-keenetic disable 2>/dev/null || true
-      pkg_remove nfqws-keenetic 2>/dev/null || true
-      info "nfqws-keenetic удалён."
-      ;;
-    2)
-      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
-      /etc/init.d/nfqws2-keenetic disable 2>/dev/null || true
-      pkg_remove nfqws2-keenetic 2>/dev/null || true
-      info "nfqws2-keenetic удалён."
-      ;;
-    3)
-      /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
-      /etc/init.d/nfqws-keenetic-web disable 2>/dev/null || true
-      pkg_remove nfqws-keenetic-web 2>/dev/null || true
-      info "nfqws-keenetic-web удалён."
-      ;;
-    4)
-      rm -f /usr/bin/warpscout
-      if confirm_no "Удалить данные /etc/warpscout?"; then
-        rm -rf /etc/warpscout
-      fi
-      info "warpscout удалён."
-      ;;
-    5)
-      confirm_no "Удалить все компоненты nfqws и warpscout?" || return 0
-      for s in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
-        /etc/init.d/"$s" stop 2>/dev/null || true
-        /etc/init.d/"$s" disable 2>/dev/null || true
-      done
-      pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
-      rm -f /usr/bin/warpscout
-      info "Компоненты удалены."
-      ;;
-    0|00|"") return 0 ;;
-    *) warn "Неверный выбор." ;;
-  esac
+  while :; do
+    echo
+    printf '%s\n' "${BOLD}── ${LBL_M88} ──${NC}"
+    echo "  1) Удалить nfqws-keenetic (v1)"
+    echo "  2) Удалить nfqws2-keenetic (v2)"
+    echo "  3) Удалить nfqws-keenetic-web"
+    echo "  4) Удалить warpscout"
+    echo "  5) Удалить всё (nfqws + web + warpscout)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
+        /etc/init.d/nfqws-keenetic disable 2>/dev/null || true
+        pkg_remove nfqws-keenetic 2>/dev/null || true
+        info "nfqws-keenetic удалён."
+        pause
+        ;;
+      2)
+        /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
+        /etc/init.d/nfqws2-keenetic disable 2>/dev/null || true
+        pkg_remove nfqws2-keenetic 2>/dev/null || true
+        info "nfqws2-keenetic удалён."
+        pause
+        ;;
+      3)
+        /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
+        /etc/init.d/nfqws-keenetic-web disable 2>/dev/null || true
+        pkg_remove nfqws-keenetic-web 2>/dev/null || true
+        info "nfqws-keenetic-web удалён."
+        pause
+        ;;
+      4)
+        rm -f /usr/bin/warpscout
+        if confirm_no "Удалить данные /etc/warpscout?"; then
+          rm -rf /etc/warpscout
+        fi
+        info "warpscout удалён."
+        pause
+        ;;
+      5)
+        confirm_no "Удалить все компоненты nfqws и warpscout?" || continue
+        for s in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+          /etc/init.d/"$s" stop 2>/dev/null || true
+          /etc/init.d/"$s" disable 2>/dev/null || true
+        done
+        pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
+        rm -f /usr/bin/warpscout
+        info "Компоненты удалены."
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------
@@ -4128,64 +4179,72 @@ menu_remove() {
 menu_update_self() {
   local url_file="${MENU_DIR}/self_update_url" self_path tmp_self
   [ -f "$url_file" ] && SELF_UPDATE_URL=$(tr -d ' \t\r\n' < "$url_file" 2>/dev/null)
-  info "Текущая версия меню: ${SCRIPT_VERSION} (OpenWrt)"
-  info "Списки стратегий, blobs и hosts синхронизируются напрямую с ${REPO} (${BRANCH})."
-  echo
-  echo "  1) Сбросить локальный кэш SHA256SUMS и стратегий"
-  if [ -n "$SELF_UPDATE_URL" ]; then
-    echo "  2) Обновить nfqws-menu.sh из ${SELF_UPDATE_URL}"
-  else
-    echo "  2) Задать URL для самообновления nfqws-menu.sh"
-  fi
-  echo "  0) ${LBL_BACK}"
-  read_menu "${LBL_PROMPT}" || return 0
-  case "$CHOICE" in
-    1)
-      rm -f "$REPO_SHA256SUMS_CACHE" "$BLOBS_SUMS_CACHE" 2>/dev/null || true
-      if [ -d "$STRAT_CACHE_DIR" ] && confirm_yes "Очистить также оффлайн-кэш стратегий (${STRAT_CACHE_DIR})?"; then
-        rm -rf "${STRAT_CACHE_DIR:?}/"* 2>/dev/null || true
-        info "Кэш SHA256SUMS и стратегий очищен."
-      else
-        info "Кэш SHA256SUMS очищен."
-      fi
-      ;;
-    2)
-      if [ -z "$SELF_UPDATE_URL" ]; then
-        read_menu "Введите raw-URL скрипта nfqws-menu.sh: " || return 0
-        [ -z "$CHOICE" ] && return 0
-        SELF_UPDATE_URL="$CHOICE"
-        printf '%s\n' "$SELF_UPDATE_URL" > "$url_file"
-      fi
-      self_path=$(_resolve_self_path)
-      if [ -z "$self_path" ] || [ ! -f "$self_path" ]; then
-        error "Не удалось определить путь к текущему скрипту."
-        return 1
-      fi
-      tmp_self="${TMPDIR}/nfqws-menu.new.sh"
-      info "Скачивание ${SELF_UPDATE_URL}..."
-      if ! download_file "$SELF_UPDATE_URL" "$tmp_self"; then
-        error "Не удалось скачать обновление."
-        return 1
-      fi
-      tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
-      if ! sh -n "$tmp_self" 2>/dev/null; then
-        error "Скачанный файл не прошёл проверку синтаксиса sh -n!"
-        return 1
-      fi
-      backup_file "$self_path"
-      cp -f "$tmp_self" "$self_path"
-      chmod +x "$self_path"
-      info "Скрипт обновлён."
-      if [ "${CLI_MODE:-0}" -eq 1 ]; then
+  while :; do
+    echo
+    info "Текущая версия меню: ${SCRIPT_VERSION} (OpenWrt)"
+    info "Списки стратегий, blobs и hosts синхронизируются напрямую с ${REPO} (${BRANCH})."
+    echo
+    echo "  1) Сбросить локальный кэш SHA256SUMS и стратегий"
+    if [ -n "$SELF_UPDATE_URL" ]; then
+      echo "  2) Обновить nfqws-menu.sh из ${SELF_UPDATE_URL}"
+    else
+      echo "  2) Задать URL для самообновления nfqws-menu.sh"
+    fi
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        rm -f "$REPO_SHA256SUMS_CACHE" "$BLOBS_SUMS_CACHE" 2>/dev/null || true
+        if [ -d "$STRAT_CACHE_DIR" ] && confirm_yes "Очистить также оффлайн-кэш стратегий (${STRAT_CACHE_DIR})?"; then
+          rm -rf "${STRAT_CACHE_DIR:?}/"* 2>/dev/null || true
+          info "Кэш SHA256SUMS и стратегий очищен."
+        else
+          info "Кэш SHA256SUMS очищен."
+        fi
+        pause
+        ;;
+      2)
+        if [ -z "$SELF_UPDATE_URL" ]; then
+          read_menu "Введите raw-URL скрипта nfqws-menu.sh: " || return 0
+          [ -z "$CHOICE" ] && continue
+          SELF_UPDATE_URL="$CHOICE"
+          printf '%s\n' "$SELF_UPDATE_URL" > "$url_file"
+        fi
+        self_path=$(_resolve_self_path)
+        if [ -z "$self_path" ] || [ ! -f "$self_path" ]; then
+          error "Не удалось определить путь к текущему скрипту."
+          pause
+          continue
+        fi
+        tmp_self="${TMPDIR}/nfqws-menu.new.sh"
+        info "Скачивание ${SELF_UPDATE_URL}..."
+        if ! download_file "$SELF_UPDATE_URL" "$tmp_self"; then
+          error "Не удалось скачать обновление."
+          pause
+          continue
+        fi
+        tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
+        if ! sh -n "$tmp_self" 2>/dev/null; then
+          error "Скачанный файл не прошёл проверку синтаксиса sh -n!"
+          pause
+          continue
+        fi
+        backup_file "$self_path"
+        cp -f "$tmp_self" "$self_path"
+        chmod +x "$self_path"
+        info "Скрипт обновлён."
+        if [ "${CLI_MODE:-0}" -eq 1 ]; then
+          _cleanup_tmpdir
+          return 0
+        fi
+        info "Перезапуск..."
         _cleanup_tmpdir
-        return 0
-      fi
-      info "Перезапуск..."
-      _cleanup_tmpdir
-      exec sh "$self_path"
-      ;;
-    0|00|"") return 0 ;;
-  esac
+        exec sh "$self_path"
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
 }
 
 # ---------------------------------------------------------------------------
