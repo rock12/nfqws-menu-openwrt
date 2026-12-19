@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.30-openwrt
+# Версия: 1.0.31-openwrt
 
-SCRIPT_VERSION="1.0.30-openwrt"
+SCRIPT_VERSION="1.0.31-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3221,7 +3221,9 @@ ws_do_find_junk() {
   ws_is_installed || { error "Сначала установите warpscout (пункт 1)."; return 1; }
   mkdir -p "$WS_DATA_DIR"
   info "Запуск warpscout find-junk (лог: $WS_FIND_JUNK_LOG)..."
-  (cd "$WS_DATA_DIR" && "$WS_BIN" find-junk 2>&1 | tee "$WS_FIND_JUNK_LOG")
+  trap ':' INT
+  (cd "$WS_DATA_DIR" && "$WS_BIN" find-junk 2>&1 | tee "$WS_FIND_JUNK_LOG") || true
+  trap '_on_signal' INT TERM HUP
   local line
   line=$(grep -E 'scan .*(-jc|--jc)|Good enough:.*jc=' "$WS_FIND_JUNK_LOG" 2>/dev/null | tail -1)
   WS_JC=$(printf '%s' "$line" | sed -n 's/.*[[:space:]]-\{0,2\}jc[= ]\([0-9][0-9]*\).*/\1/p')
