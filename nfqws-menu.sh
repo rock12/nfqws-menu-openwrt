@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.33-openwrt
+# Версия: 1.0.34-openwrt
 
-SCRIPT_VERSION="1.0.33-openwrt"
+SCRIPT_VERSION="1.0.34-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3854,31 +3854,39 @@ run_tgws() {
 DPI_BIN="/usr/bin/dpi-detector"
 DPI_PIN_VER="v5.0.0-alpha.21"
 
-dpi_target_name() {
+dpi_arch_suffix() {
   case "$ARCH" in
-    aarch64) echo "dpi-detector-linux-arm64" ;;
-    x86_64)  echo "dpi-detector-linux-x86_64" ;;
-    armv7)   echo "dpi-detector-linux-armv7" ;;
-    mipsel)  echo "dpi-detector-linux-mipsel" ;;
-    mips)    echo "dpi-detector-linux-mips" ;;
+    aarch64) echo "arm64" ;;
+    x86_64)  echo "x86_64" ;;
+    armv7)   echo "armv7" ;;
+    mipsel)  echo "mipsel" ;;
+    mips)    echo "mips" ;;
+    x86)     echo "x86" ;;
     *)       echo "" ;;
   esac
 }
 
 dpi_install() {
   check_free_space_kb 4096 || return 1
-  local target json tag ver url
-  target=$(dpi_target_name)
-  if [ -z "$target" ]; then
+  local arch_s json tag url=""
+  arch_s=$(dpi_arch_suffix)
+  if [ -z "$arch_s" ]; then
     error "Архитектура '${ARCH}' не поддерживается dpi-detector."
     return 1
   fi
   info "Поиск последнего релиза Runnin4ik/dpi-detector..."
-  json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases/latest" || echo "")
+  json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases?per_page=1" || echo "")
+  url=$(printf '%s' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | grep -E "linux[-_]${arch_s}$" | head -1)
+  if [ -z "$url" ]; then
+    json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases/latest" || echo "")
+    url=$(printf '%s' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | grep -E "linux[-_]${arch_s}$" | head -1)
+  fi
   tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
-  ver="${tag:-$DPI_PIN_VER}"
-  url="https://github.com/Runnin4ik/dpi-detector/releases/download/${ver}/${target}"
-  info "Скачивание ${target} (${ver})..."
+  if [ -z "$url" ]; then
+    tag="${tag:-$DPI_PIN_VER}"
+    url="https://github.com/Runnin4ik/dpi-detector/releases/download/${tag}/dpi-detector-linux-${arch_s}"
+  fi
+  info "Скачивание $(basename "$url") (${tag:-$DPI_PIN_VER})..."
   if ! download_file "$url" "$DPI_BIN"; then
     error "Не удалось скачать dpi-detector: $url"
     return 1
