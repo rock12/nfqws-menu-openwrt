@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.34-openwrt
+# Версия: 1.0.35-openwrt
 
-SCRIPT_VERSION="1.0.34-openwrt"
+SCRIPT_VERSION="1.0.35-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -15,7 +15,7 @@ SELF_UPDATE_URL="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/mai
 MENU_DIR="/etc/nfqws-menu"
 CACHE_DIR="${MENU_DIR}/cache"
 STRAT_CACHE_DIR="${MENU_DIR}/strategies"
-TMPDIR="/tmp/nfqws-menu-$$"
+MENU_TMPDIR="/tmp/nfqws-menu-$$"
 BIN_LINK="/usr/bin/menu"
 
 # Таймауты HTTP
@@ -51,7 +51,7 @@ fi
 # Очистка временных файлов
 # ---------------------------------------------------------------------------
 _cleanup_tmpdir() {
-  rm -rf "$TMPDIR" 2>/dev/null || true
+  rm -rf "$MENU_TMPDIR" 2>/dev/null || true
 }
 _pid_is_this_menu() {
   local pid="$1" cmd
@@ -66,7 +66,7 @@ _cleanup_stale_tmp() {
   local d pid
   for d in /tmp/nfqws-menu-*; do
     [ -d "$d" ] || continue
-    [ "$d" = "$TMPDIR" ] && continue
+    [ "$d" = "$MENU_TMPDIR" ] && continue
     pid=${d##*-}
     case "$pid" in
       ''|*[!0-9]*) rm -rf "$d" 2>/dev/null || true; continue ;;
@@ -84,7 +84,7 @@ _on_signal() {
 trap '_cleanup_tmpdir' EXIT
 trap '_on_signal' INT TERM HUP
 _cleanup_stale_tmp
-mkdir -p "$TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true
+mkdir -p "$MENU_TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
 # Логирование и ввод
@@ -435,8 +435,8 @@ check_nfqueue_kmods() {
 
 overlay_free_kb() {
   local avail=""
-  avail=$(df -k /overlay 2>/dev/null | awk 'NR==2 {print $4}')
-  [ -z "$avail" ] && avail=$(df -k / 2>/dev/null | awk 'NR==2 {print $4}')
+  avail=$(df -kP /overlay 2>/dev/null | awk 'NR==2 {print $4}')
+  [ -z "$avail" ] && avail=$(df -kP / 2>/dev/null | awk 'NR==2 {print $4}')
   echo "${avail:-0}"
 }
 
@@ -565,8 +565,8 @@ _DL_SEQ=0
 download_file() {
   local url="$1" out="$2" u tmp ifc _had_f=0
   _DL_SEQ=$((_DL_SEQ + 1))
-  tmp="${TMPDIR}/dl.$$.${_DL_SEQ}"
-  mkdir -p "$TMPDIR" "$(dirname "$out")" 2>/dev/null || true
+  tmp="${MENU_TMPDIR}/dl.$$.${_DL_SEQ}"
+  mkdir -p "$MENU_TMPDIR" "$(dirname "$out")" 2>/dev/null || true
   case $- in *f*) _had_f=1 ;; esac
   set -f
   for u in $(github_alt_urls "$url"); do
@@ -764,7 +764,7 @@ setup_nfqws_openwrt_repo() {
   local base_url="https://nfqws.github.io/${pkg}/openwrt"
 
   if [ "$PKG_MGR" = "opkg" ]; then
-    local pub_tmp="${TMPDIR}/${pkg}.pub"
+    local pub_tmp="${MENU_TMPDIR}/${pkg}.pub"
     info "Добавление ключа и репозитория opkg для ${pkg}..."
     if ! download_file "${base_url}/${pkg}.pub" "$pub_tmp"; then
       error "Не удалось скачать ключ ${base_url}/${pkg}.pub"
@@ -1151,8 +1151,8 @@ zapret2_install() {
     ext="ipk"
   fi
 
-  tmp_z2="${TMPDIR}/zapret2.${ext}"
-  tmp_luci="${TMPDIR}/luci-app-zapret2.${ext}"
+  tmp_z2="${MENU_TMPDIR}/zapret2.${ext}"
+  tmp_luci="${MENU_TMPDIR}/luci-app-zapret2.${ext}"
 
   info "Обновление индекса пакетов (${PKG_MGR})..."
   pkg_update || true
@@ -1169,30 +1169,50 @@ zapret2_install() {
     tmp_luci=""
   fi
 
-  info "Установка пакетов zapret2..."
+  info "Установка пакета zapret2..."
+  local rc=0
   if [ "$PKG_MGR" = "apk" ]; then
     if [ "$key_ok" -eq 1 ]; then
-      apk add $tmp_z2 $tmp_luci || apk add --allow-untrusted $tmp_z2 $tmp_luci
+      apk add "$tmp_z2" || apk add --allow-untrusted "$tmp_z2"
+      rc=$?
     else
-      apk add --allow-untrusted $tmp_z2 $tmp_luci
+      apk add --allow-untrusted "$tmp_z2"
+      rc=$?
     fi
   else
     opkg_kill_others
-    opkg install $tmp_z2 $tmp_luci
+    opkg install "$tmp_z2"
+    rc=$?
   fi
-  local rc=$?
-  rm -f "$tmp_z2" "$tmp_luci" 2>/dev/null || true
+  rm -f "$tmp_z2" 2>/dev/null || true
 
   if [ "$rc" -ne 0 ]; then
+    rm -f "$tmp_luci" 2>/dev/null || true
     error "Ошибка установки zapret2."
     return 1
+  fi
+
+  if [ -n "$tmp_luci" ] && [ -f "$tmp_luci" ]; then
+    info "Установка luci-app-zapret2..."
+    local rc_luci=0
+    if [ "$PKG_MGR" = "apk" ]; then
+      if [ "$key_ok" -eq 1 ]; then
+        apk add "$tmp_luci" || apk add --allow-untrusted "$tmp_luci" || rc_luci=$?
+      else
+        apk add --allow-untrusted "$tmp_luci" || rc_luci=$?
+      fi
+    else
+      opkg install "$tmp_luci" || rc_luci=$?
+    fi
+    rm -f "$tmp_luci" 2>/dev/null || true
+    [ "$rc_luci" -ne 0 ] && warn "Не удалось установить luci-app-zapret2 (возможно, отсутствует LuCI) — сам zapret2 установлен."
   fi
 
   if [ -x /etc/init.d/zapret2 ]; then
     /etc/init.d/zapret2 enable 2>/dev/null || true
     /etc/init.d/zapret2 restart 2>/dev/null || true
   fi
-  info "zapret2 + LuCI установлен!"
+  info "zapret2 установлен!"
 }
 
 zapret2_uninstall() {
@@ -1288,11 +1308,13 @@ zapret2_sync_flowseal_assets() {
   done
 
   info "Загрузка Lua Flowseal → ${lua_dir}..."
-  local lua_list=""
+  local lua_list="" f enc_f
   lua_list=$(fetch_url "${FLOWSEAL_API}/lua?ref=main" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+\.lua"' | sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort -u)
-  [ -z "$lua_list" ] && lua_list="blobs.lua zapret-lib.lua zapret-antidpi.lua zapret-auto.lua"
-  for f in $lua_list; do
-    download_file "${FLOWSEAL_RAW}/lua/${f}" "${lua_dir}/${f}" && info "  lua/${f}" || warn "  пропуск lua/${f}"
+  [ -z "$lua_list" ] && lua_list=$(printf '%s\n' "blobs.lua" "zapret-lib.lua" "zapret-antidpi.lua" "zapret-auto.lua")
+  printf '%s\n' "$lua_list" | while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    enc_f=$(_z2_url_encode_name "$f")
+    download_file "${FLOWSEAL_RAW}/lua/${enc_f}" "${lua_dir}/${f}" && info "  lua/${f}" || warn "  пропуск lua/${f}"
   done
 
   info "Загрузка blobs (bin/*.bin) Flowseal → ${fake_dir}..."
@@ -1300,10 +1322,12 @@ zapret2_sync_flowseal_assets() {
   bin_list=$(fetch_url "${FLOWSEAL_API}/bin?ref=main" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+\.bin"' | sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort -u)
   if [ -z "$bin_list" ]; then
     # Запасной список основных бинарников Flowseal
-    bin_list="ACTIVE_DISCORD_UDP.bin ACTIVE_GAME_UDP.bin quic_initial_www_google_com.bin quic_initial_www_google_com_2.bin quic_initial_www_google_com_3.bin quic_initial_4pda_to.bin quic_initial_5ka_ru.bin quic_initial_lemana_pro.bin quic_initial_rutube_ru.bin quic_initial_steam_chat_com.bin quic_initial_steamcommunity_com.bin quic_initial_steamstatic_com.bin quic_initial_tencent_com.bin stun.bin stun2.bin tls_clienthello_4pda_to.bin tls_clienthello_5ka_ru.bin tls_clienthello_awswaf_com.bin tls_clienthello_max_ru.bin tls_clienthello_sochi_park.bin tls_clienthello_steam_chat_com.bin tls_clienthello_steamstatic_com.bin tls_clienthello_teamspeak_com.bin tls_clienthello_www_google_com.bin tls_clienthello_www_google_com_2.bin tls_clienthello_www_google_com_3.bin tls_clienthello_www_sferum_ru.bin"
+    bin_list=$(printf '%s\n' ACTIVE_DISCORD_UDP.bin ACTIVE_GAME_UDP.bin quic_initial_www_google_com.bin quic_initial_www_google_com_2.bin quic_initial_www_google_com_3.bin quic_initial_4pda_to.bin quic_initial_5ka_ru.bin quic_initial_lemana_pro.bin quic_initial_rutube_ru.bin quic_initial_steam_chat_com.bin quic_initial_steamcommunity_com.bin quic_initial_steamstatic_com.bin quic_initial_tencent_com.bin stun.bin stun2.bin tls_clienthello_4pda_to.bin tls_clienthello_5ka_ru.bin tls_clienthello_awswaf_com.bin tls_clienthello_max_ru.bin tls_clienthello_sochi_park.bin tls_clienthello_steam_chat_com.bin tls_clienthello_steamstatic_com.bin tls_clienthello_teamspeak_com.bin tls_clienthello_www_google_com.bin tls_clienthello_www_google_com_2.bin tls_clienthello_www_google_com_3.bin tls_clienthello_www_sferum_ru.bin)
   fi
-  for f in $bin_list; do
-    download_file "${FLOWSEAL_RAW}/bin/${f}" "${fake_dir}/${f}" && info "  bin/${f}" || warn "  пропуск bin/${f}"
+  printf '%s\n' "$bin_list" | while IFS= read -r f; do
+    [ -z "$f" ] && continue
+    enc_f=$(_z2_url_encode_name "$f")
+    download_file "${FLOWSEAL_RAW}/bin/${enc_f}" "${fake_dir}/${f}" && info "  bin/${f}" || warn "  пропуск bin/${f}"
   done
   info "Ресурсы Flowseal синхронизированы."
 }
@@ -1362,7 +1386,7 @@ _zapret2_apply_flowseal_bat() {
   [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
-  local raw_opt="${TMPDIR}/flowseal_opt.txt"
+  local raw_opt="${MENU_TMPDIR}/flowseal_opt.txt"
   awk -v gf="$gf_on" '
     BEGIN { started = 0; skip_gf = 0; pending_new = "" }
     /winws2\.exe/ {
@@ -1510,12 +1534,12 @@ zapret2_select_flowseal_strategy() {
   command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
 
   info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
-  local bat_list_file="${TMPDIR}/flowseal_bats.txt"
+  local bat_list_file="${MENU_TMPDIR}/flowseal_bats.txt"
   _zapret2_fetch_bat_list "$bat_list_file"
 
   echo
   printf '%s\n' "${BOLD}── Стратегии Flowseal (Windows → OpenWrt zapret2) ──${NC}"
-  local i=0 line map_file="${TMPDIR}/flowseal_map.txt"
+  local i=0 line map_file="${MENU_TMPDIR}/flowseal_map.txt"
   : > "$map_file"
   while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$line" ] && continue
@@ -1527,7 +1551,7 @@ zapret2_select_flowseal_strategy() {
   read_menu "${LBL_PROMPT}" || return 0
   [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
 
-  local picked enc_name tmp_bat="${TMPDIR}/flowseal.bat"
+  local picked enc_name tmp_bat="${MENU_TMPDIR}/flowseal.bat"
   picked=$(awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}' "$map_file")
   [ -z "$picked" ] && { warn "Неверный выбор."; return 1; }
 
@@ -1542,7 +1566,7 @@ zapret2_select_flowseal_strategy() {
   local gf_on=0
   confirm_no "Включить Game Filter (порты 1024-65535)?" && gf_on=1
 
-  local tmp_blobs="${TMPDIR}/flowseal_blobs.lua"
+  local tmp_blobs="${MENU_TMPDIR}/flowseal_blobs.lua"
   download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
 
   _zapret2_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" 0
@@ -1624,14 +1648,14 @@ zapret2_edit_lists() {
             printf '%s\n' "$matches" | sed 's/^/  /'
             if confirm_no "Удалить все строки, содержащие '${q}'?"; then
               backup_file "$target"
-              grep -Fv -- "$q" "$target" > "${TMPDIR}/list_edit.tmp"
+              grep -Fv -- "$q" "$target" > "${MENU_TMPDIR}/list_edit.tmp"
               rc=$?
               if [ "$rc" -le 1 ]; then
-                mv -f "${TMPDIR}/list_edit.tmp" "$target"
+                mv -f "${MENU_TMPDIR}/list_edit.tmp" "$target"
                 info "Удалено. Перезапуск zapret2..."
                 [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
               else
-                rm -f "${TMPDIR}/list_edit.tmp" 2>/dev/null || true
+                rm -f "${MENU_TMPDIR}/list_edit.tmp" 2>/dev/null || true
                 error "Ошибка обновления файла ${tname}."
               fi
             fi
@@ -1700,12 +1724,12 @@ menu_install_nfqws() {
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
-      1) install_nfqws1 ;;
-      2) install_nfqws2 ;;
-      3) install_web ;;
+      1) install_nfqws1; pause ;;
+      2) install_nfqws2; pause ;;
+      3) install_web; pause ;;
       4) menu_doh_proxy ;;
       0|00|"") return 0 ;;
-      *) warn "Неверный выбор." ;;
+      *) warn "Неверный выбор."; pause ;;
     esac
   done
 }
@@ -1783,7 +1807,7 @@ set_conf_var() {
   else
     line="${key}=${val}"
   fi
-  tmp="${TMPDIR}/conf.new.$$"
+  tmp="${MENU_TMPDIR}/conf.new.$$"
   if grep -qE "^${key}=" "$conf" 2>/dev/null; then
     NFQWS_KEY="$key" NFQWS_LINE="$line" awk '
       BEGIN { k = ENVIRON["NFQWS_KEY"] "="; l = ENVIRON["NFQWS_LINE"]; done = 0 }
@@ -2009,7 +2033,7 @@ menu_strategies() {
     return 1
   fi
 
-  local tmp_conf="${TMPDIR}/${picked}"
+  local tmp_conf="${MENU_TMPDIR}/${picked}"
   info "Скачивание ${picked}..."
   if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${picked}" "$tmp_conf"; then
     error "Не удалось скачать стратегию ${picked}."
@@ -2073,7 +2097,7 @@ menu_ipset() {
   local ver="$NFQWS_VER" ldir init_s tmp_ip std_url
   ldir=$(nfqws_lists_dir "$ver")
   init_s=$(nfqws_init_path "$ver")
-  tmp_ip="${TMPDIR}/ipset.tmp"
+  tmp_ip="${MENU_TMPDIR}/ipset.tmp"
   mkdir -p "$ldir"
 
   while :; do
@@ -2231,7 +2255,7 @@ menu_rkn() {
 # 5. Обход блокировки DoT/DoH в конфиге NFQWS
 # ---------------------------------------------------------------------------
 _trim_trailing_blank_lines() {
-  local f="$1" tmp="${TMPDIR}/trim.$$"
+  local f="$1" tmp="${MENU_TMPDIR}/trim.$$"
   [ -f "$f" ] || return 0
   awk '{ lines[NR] = $0; if ($0 ~ /[^[:space:]]/) last = NR } END { for (i = 1; i <= last; i++) print lines[i] }' "$f" > "$tmp" || { rm -f "$tmp" 2>/dev/null || true; return 1; }
   mv -f "$tmp" "$f" 2>/dev/null || { cp -f "$tmp" "$f" 2>/dev/null && rm -f "$tmp" 2>/dev/null; }
@@ -2245,7 +2269,7 @@ menu_doh_bypass() {
   [ -f "$conf" ] || { error "Конфиг $conf не найден."; return 1; }
 
   filt_name="dns_filter_nfqws${ver}"
-  tmp_f="${TMPDIR}/${filt_name}"
+  tmp_f="${MENU_TMPDIR}/${filt_name}"
 
   while :; do
     echo
@@ -2354,7 +2378,7 @@ menu_blobs() {
     new_path="${bdir}/${new_name}"
 
     if [ ! -s "$new_path" ]; then
-      local expected_sum got_sum tmp_blob="${TMPDIR}/${new_name}"
+      local expected_sum got_sum tmp_blob="${MENU_TMPDIR}/${new_name}"
       info "Скачивание ${new_name}..."
       if ! download_file "${RAW_BASE}/strategies/blobs/${new_name}" "$tmp_blob"; then
         error "Ошибка загрузки."
@@ -2378,7 +2402,9 @@ menu_blobs() {
     fi
 
     backup_file "$conf"
-    sed -i "s|${target_path}|${new_path}|g" "$conf"
+    local esc_target
+    esc_target=$(printf '%s' "$target_path" | sed 's/[.[\\*^$|]/\\&/g')
+    sed -i "s|${esc_target}|${new_path}|g" "$conf"
     info "Заменено: $(basename "$target_path") → ${new_name}"
     service_restart "$init_s"
     pause
@@ -2413,13 +2439,13 @@ hosts_probe_alive() {
 }
 
 hosts_cleanup_dead_openwrt() {
-  if ! grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+  if ! grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null || ! grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
     warn "В /etc/hosts нет записей nfqws-menu."
     return 0
   fi
   command -v curl >/dev/null 2>&1 || { error "Для проверки HTTPS+SNI требуется curl."; return 1; }
 
-  local list_f="${TMPDIR}/hosts_rt.txt" dead_f="${TMPDIR}/hosts_dead.txt"
+  local list_f="${MENU_TMPDIR}/hosts_rt.txt" dead_f="${MENU_TMPDIR}/hosts_dead.txt"
   sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
     awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' > "$list_f"
 
@@ -2449,7 +2475,7 @@ hosts_cleanup_dead_openwrt() {
   confirm_no "Удалить мёртвые записи (${bad} шт.) из /etc/hosts?" || return 0
 
   backup_file /etc/hosts
-  local tmp_out="${TMPDIR}/hosts_clean.tmp"
+  local tmp_out="${MENU_TMPDIR}/hosts_clean.tmp"
   awk '
     NR == FNR { dead[$1 SUBSEP $2] = 1; next }
     /# BEGIN nfqws-menu hosts/ { in_blk = 1; print; next }
@@ -2462,7 +2488,7 @@ hosts_cleanup_dead_openwrt() {
 }
 
 menu_hosts() {
-  local tmp_h="${TMPDIR}/hosts" sec_file="${TMPDIR}/hosts_sec" sel_file="${TMPDIR}/hosts_sel"
+  local tmp_h="${MENU_TMPDIR}/hosts" sec_file="${MENU_TMPDIR}/hosts_sec" sel_file="${MENU_TMPDIR}/hosts_sel"
   info "Загрузка hosts..."
   if ! download_file "${RAW_BASE}/hosts" "$tmp_h"; then
     error "Не удалось скачать hosts."
@@ -2525,7 +2551,7 @@ menu_hosts() {
     if [ "$want_view" -eq 1 ]; then
       echo
       printf '%s\n' "${BOLD}${YELLOW}Текущие записи nfqws-menu в /etc/hosts:${NC}"
-      if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+      if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
         sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
           grep -v '^#' | grep -v '^[[:space:]]*$' | \
           awk '{printf "  %-40s -> %s\n", $2, $1}'
@@ -2579,7 +2605,7 @@ menu_hosts() {
       continue
     fi
 
-    local pairs_raw="${TMPDIR}/hosts_pairs.txt" pairs_alive="${TMPDIR}/hosts_alive.txt" pairs_uniq="${TMPDIR}/hosts_uniq.txt"
+    local pairs_raw="${MENU_TMPDIR}/hosts_pairs.txt" pairs_alive="${MENU_TMPDIR}/hosts_alive.txt" pairs_uniq="${MENU_TMPDIR}/hosts_uniq.txt"
     awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' "$sel_file" > "$pairs_raw"
     if [ ! -s "$pairs_raw" ]; then
       warn "В выбранных секциях нет записей вида IP домен."
@@ -2789,7 +2815,7 @@ _diag_probe_yt_ds() {
 _diag_bench_zapret2() {
   command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
   info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
-  local bat_list_file="${TMPDIR}/flowseal_bench_bats.txt"
+  local bat_list_file="${MENU_TMPDIR}/flowseal_bench_bats.txt"
   _zapret2_fetch_bat_list "$bat_list_file"
   [ ! -s "$bat_list_file" ] && { error "Список стратегий Flowseal пуст."; return 1; }
 
@@ -2804,10 +2830,10 @@ _diag_bench_zapret2() {
   orig_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
   printf '%s' "$orig_tcp" | grep -q '1024' && gf_on=1
 
-  local tmp_blobs="${TMPDIR}/flowseal_blobs.lua"
+  local tmp_blobs="${MENU_TMPDIR}/flowseal_blobs.lua"
   download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
 
-  local res_file="${TMPDIR}/bench_z2_results.txt"
+  local res_file="${MENU_TMPDIR}/bench_z2_results.txt"
   : > "$res_file"
 
   _bench_z2_restore() {
@@ -2841,7 +2867,7 @@ _diag_bench_zapret2() {
     [ -z "$bat" ] && continue
     idx=$((idx + 1))
     enc_name=$(_z2_url_encode_name "$bat")
-    tmp_bat="${TMPDIR}/bench_z2_${idx}.bat"
+    tmp_bat="${MENU_TMPDIR}/bench_z2_${idx}.bat"
     printf '%s' "${CYAN}[*] Тест: ${bat} ... ${NC}"
     if ! download_file "${FLOWSEAL_RAW}/${enc_name}" "$tmp_bat" 2>/dev/null; then
       echo "${RED}download fail${NC}"
@@ -2935,9 +2961,9 @@ diag_auto_benchmark() {
   confirm_no "Начать автоподбор?" || return 0
 
   backup_file "$conf"
-  local orig_bak="${TMPDIR}/orig_bench.conf" orig_existed=0
+  local orig_bak="${MENU_TMPDIR}/orig_bench.conf" orig_existed=0
   [ -f "$conf" ] && { cp -f "$conf" "$orig_bak"; orig_existed=1; }
-  res_file="${TMPDIR}/bench_results.txt"
+  res_file="${MENU_TMPDIR}/bench_results.txt"
   : > "$res_file"
 
   _bench_restore_trap() {
@@ -2957,8 +2983,9 @@ diag_auto_benchmark() {
   if [ -n "$old_isp" ] && iface_has_global_ipv6 "$old_isp"; then
     ipv6_val=1
   fi
+  local best_conf="${MENU_TMPDIR}/bench_best.conf"
+  tmp_conf="${MENU_TMPDIR}/bench_cand.conf"
   for s in $list; do
-    tmp_conf="${TMPDIR}/bench_${s}"
     printf '%s' "${CYAN}[*] Тест: ${s} ... ${NC}"
     if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${s}" "$tmp_conf"; then
       echo "${RED}download fail${NC}"
@@ -2984,6 +3011,7 @@ diag_auto_benchmark() {
     if [ "$score" -gt "$best_score" ]; then
       best_score="$score"
       best_strat="$s"
+      cp -f "$tmp_conf" "$best_conf"
     fi
   done
 
@@ -2995,9 +3023,8 @@ diag_auto_benchmark() {
   fi
   sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-28s %s\n", $2, $3}'
   echo
-  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
-    tmp_conf="${TMPDIR}/bench_${best_strat}"
-    cp -f "$tmp_conf" "$conf"
+  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
+    cp -f "$best_conf" "$conf"
     fix_isp_interface "$conf" "$old_isp"
     if [ "$had_rkn" -eq 1 ]; then
       local ldir rkn_p
@@ -3053,7 +3080,7 @@ WS_ACCOUNT_FILE="${WS_DATA_DIR}/warpscout-account.json"
 WS_SCAN_OUT="${WS_DATA_DIR}/warpscout-awg.list"
 WS_CONF_OUT="${WS_DATA_DIR}/warpscout-awg.conf"
 WS_JUNK_FILE="${WS_DATA_DIR}/warpscout-junk.env"
-WS_FIND_JUNK_LOG="${TMPDIR}/warpscout-find-junk.log"
+WS_FIND_JUNK_LOG="${MENU_TMPDIR}/warpscout-find-junk.log"
 WS_GITHUB_REPO="vernette/warpscout"
 WS_PIN_VERSION="0.19.0"
 
@@ -3094,7 +3121,7 @@ ws_do_install() {
   ver="${tag:-$WS_PIN_VERSION}"
   info "Версия: ${ver}, архитектура: ${ARCH} (${asset_arch})"
 
-  tgz="${TMPDIR}/warpscout.tar.gz"
+  tgz="${MENU_TMPDIR}/warpscout.tar.gz"
   url="https://github.com/${WS_GITHUB_REPO}/releases/download/v${ver}/warpscout_${ver}_linux_${asset_arch}.tar.gz"
   info "Скачивание: $url"
   if ! download_file "$url" "$tgz"; then
@@ -3103,7 +3130,7 @@ ws_do_install() {
     return 1
   fi
 
-  exdir="${TMPDIR}/ws-extract"
+  exdir="${MENU_TMPDIR}/ws-extract"
   rm -rf "$exdir" && mkdir -p "$exdir"
   if ! tar -xzf "$tgz" -C "$exdir" 2>/dev/null; then
     rm -rf "$tgz" "$exdir" 2>/dev/null || true
@@ -3550,7 +3577,7 @@ tg_stgws_domain() { tgws status 2>/dev/null | sed -n 's/^[[:space:]]*домен:
 tg_install_stgws() {
   check_free_space_kb 2048 || return 1
   info "Установка sTGWS..."
-  local sh_tmp="${TMPDIR}/install-tgws.sh"
+  local sh_tmp="${MENU_TMPDIR}/install-tgws.sh"
   if ! download_file "https://gitlab.com/xyzmean/brb/-/raw/main/install-tgws.sh" "$sh_tmp"; then
     error "Не удалось скачать установщик sTGWS!"
     return 1
@@ -3661,7 +3688,7 @@ tg_delete_go() {
 tg_install_rs() {
   check_free_space_kb 5120 || return 1
   tg_refresh_latest
-  local arch_f url tgz="${TMPDIR}/tg-rs.tar.gz" ex="${TMPDIR}/tg-rs" bin_f sec
+  local arch_f url tgz="${MENU_TMPDIR}/tg-rs.tar.gz" ex="${MENU_TMPDIR}/tg-rs" bin_f sec
   case "$ARCH" in
     aarch64) arch_f="tg-ws-proxy-aarch64-unknown-linux-musl" ;;
     x86_64)  arch_f="tg-ws-proxy-x86_64-unknown-linux-musl" ;;
@@ -3726,7 +3753,7 @@ tg_install_mt() {
     warn "Архитектура определена через uname -m (${arch_pkg}); пакет может не подойти."
   fi
   if [ "$PKG_MGR" = "apk" ]; then go_suf="r1"; raz="apk"; else go_suf="1"; raz="ipk"; fi
-  pkg_tmp="${TMPDIR}/tg-ws-proxy.${raz}"
+  pkg_tmp="${MENU_TMPDIR}/tg-ws-proxy.${raz}"
   url="https://github.com/spatiumstas/tg-ws-proxy-go/releases/download/${TG_MT_PIN}/tg-ws-proxy_${TG_MT_PIN}-${go_suf}_openwrt_${arch_pkg}.${raz}"
   info "Загрузка $(basename "$url")..."
   pkg_update || true
@@ -3771,6 +3798,11 @@ tg_remove_all() {
     "$s" disable >/dev/null 2>&1 || true
   done
   pkg_remove tg-ws-proxy tgws 2>/dev/null || true
+  for s in tg-ws-proxy tg-ws-proxy-go tg-ws-proxy-rs tgws; do
+    for pid in $(pidof "$s" 2>/dev/null); do
+      kill "$pid" 2>/dev/null || true
+    done
+  done
   rm -rf /usr/bin/tg-ws* /etc/init.d/tg-ws* /etc/init.d/tgws /etc/tg-ws* /etc/tgws /etc/config/tg-ws* /etc/config/tgws 2>/dev/null || true
   info "Все TG WS Proxy удалены."
 }
@@ -3949,7 +3981,7 @@ run_dpi_detector() {
 AWG_INSTALL_URL="https://raw.githubusercontent.com/Slava-Shchipunov/awg-openwrt/refs/heads/master/amneziawg-install.sh"
 
 run_awg_install() {
-  local tmp_awg="${TMPDIR}/amneziawg-install.sh"
+  local tmp_awg="${MENU_TMPDIR}/amneziawg-install.sh"
   info "Загрузка установщика AmneziaWG (Slava-Shchipunov/awg-openwrt)..."
   if ! download_file "$AWG_INSTALL_URL" "$tmp_awg"; then
     error "Не удалось скачать ${AWG_INSTALL_URL}"
@@ -4014,7 +4046,7 @@ menu_backup_all() {
     return 1
   fi
   # shellcheck disable=SC2086
-  if tar -czf "$bak_tmp" $items 2>/dev/null && mv -f "$bak_tmp" "$bak_file"; then
+  if tar --exclude='*.bak.*' -czf "$bak_tmp" $items 2>/dev/null && mv -f "$bak_tmp" "$bak_file"; then
     info "Бэкап создан: ${bak_file} ($(du -h "$bak_file" 2>/dev/null | awk '{print $1}'))"
     for old in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
       i=$((i + 1))
@@ -4237,7 +4269,7 @@ menu_update_self() {
           pause
           continue
         fi
-        tmp_self="${TMPDIR}/nfqws-menu.new.sh"
+        tmp_self="${MENU_TMPDIR}/nfqws-menu.new.sh"
         info "Скачивание ${SELF_UPDATE_URL}..."
         if ! download_file "$SELF_UPDATE_URL" "$tmp_self"; then
           error "Не удалось скачать обновление."
@@ -4397,6 +4429,7 @@ _resolve_self_path() {
   fi
   case "$self" in
     */sh|*/ash|*/bash|*/busybox|"")
+      self=""
       for cand in "${MENU_DIR}/nfqws-menu.sh" "/root/nfqws-menu.sh" "/usr/bin/nfqws-menu.sh"; do
         [ -f "$cand" ] && { self="$cand"; break; }
       done
