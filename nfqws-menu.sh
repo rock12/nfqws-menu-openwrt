@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.28-openwrt
+# Версия: 1.0.29-openwrt
 
-SCRIPT_VERSION="1.0.28-openwrt"
+SCRIPT_VERSION="1.0.29-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2084,6 +2084,13 @@ menu_ipset() {
   echo "  4) ipset_as.list (AS-диапазоны)"
   echo "  5) ipset_cf_full.list (Cloudflare полный)"
   echo "  6) ipset_discord.list (Discord)"
+  echo "  7) ipset_cloudflare.list (Cloudflare)"
+  echo "  8) ipset_amazon.list (Amazon / AWS)"
+  echo "  9) ipset_roblox.list (Roblox)"
+  echo " 10) ipset_ovh.list (OVH)"
+  echo " 11) ipset_do.list (DigitalOcean)"
+  echo " 12) ipset_c.list (доп. диапазоны)"
+  echo " 13) Обновить все ipset_*.list из rndnaame/nfqws-menu"
   echo "  0) ${LBL_BACK}"
   read_menu "${LBL_PROMPT}" || return 0
   case "$CHOICE" in
@@ -2128,6 +2135,38 @@ menu_ipset() {
     6)
       backup_file "${ldir}/ipset_discord.list"
       download_file "${RAW_BASE}/strategies/lists/ipset_discord.list" "${ldir}/ipset_discord.list" && info "ipset_discord.list загружен" || error "Ошибка загрузки"
+      ;;
+    7)
+      backup_file "${ldir}/ipset_cloudflare.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_cloudflare.list" "${ldir}/ipset_cloudflare.list" && info "ipset_cloudflare.list загружен" || error "Ошибка загрузки"
+      ;;
+    8)
+      backup_file "${ldir}/ipset_amazon.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_amazon.list" "${ldir}/ipset_amazon.list" && info "ipset_amazon.list загружен" || error "Ошибка загрузки"
+      ;;
+    9)
+      backup_file "${ldir}/ipset_roblox.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_roblox.list" "${ldir}/ipset_roblox.list" && info "ipset_roblox.list загружен" || error "Ошибка загрузки"
+      ;;
+    10)
+      backup_file "${ldir}/ipset_ovh.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_ovh.list" "${ldir}/ipset_ovh.list" && info "ipset_ovh.list загружен" || error "Ошибка загрузки"
+      ;;
+    11)
+      backup_file "${ldir}/ipset_do.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_do.list" "${ldir}/ipset_do.list" && info "ipset_do.list загружен" || error "Ошибка загрузки"
+      ;;
+    12)
+      backup_file "${ldir}/ipset_c.list"
+      download_file "${RAW_BASE}/strategies/lists/ipset_c.list" "${ldir}/ipset_c.list" && info "ipset_c.list загружен" || error "Ошибка загрузки"
+      ;;
+    13)
+      local ipf
+      for ipf in ipset.list ipset_exclude.list ipset_as.list ipset_cf_full.list ipset_cloudflare.list ipset_discord.list ipset_amazon.list ipset_roblox.list ipset_ovh.list ipset_do.list ipset_c.list; do
+        backup_file "${ldir}/${ipf}"
+        download_file "${RAW_BASE}/strategies/lists/${ipf}" "${ldir}/${ipf}" && info "${ipf} обновлён" || warn "Ошибка загрузки ${ipf}"
+      done
+      service_restart "$init_s"
       ;;
     0|00|"") return 0 ;;
     *) warn "Неверный выбор." ;;
@@ -2320,8 +2359,81 @@ menu_blobs() {
 }
 
 # ---------------------------------------------------------------------------
-# 7. Обновление hosts (/etc/hosts) с выбором секций
+# 7. Обновление hosts (/etc/hosts) с выбором секций и проверкой HTTPS+SNI
 # ---------------------------------------------------------------------------
+hosts_probe_alive() {
+  local ip="$1" domain="$2" code="000"
+  HOSTS_PROBE_CODE="000"
+  case "$ip" in
+    ''|*:*) return 1 ;;
+  esac
+  [ -n "$domain" ] || return 1
+
+  if command -v curl >/dev/null 2>&1; then
+    code=$(curl -4 -sS -o /dev/null -w "%{http_code}" \
+      --connect-timeout 3 --max-time 8 \
+      --resolve "${domain}:443:${ip}" \
+      "https://${domain}/" 2>/dev/null) || code="000"
+    HOSTS_PROBE_CODE="$code"
+    case "$code" in
+      2??|3??|401|403|404) return 0 ;;
+      *) return 1 ;;
+    esac
+  fi
+
+  HOSTS_PROBE_CODE="no-curl"
+  return 0
+}
+
+hosts_cleanup_dead_openwrt() {
+  if ! grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null; then
+    warn "В /etc/hosts нет записей nfqws-menu."
+    return 0
+  fi
+  command -v curl >/dev/null 2>&1 || { error "Для проверки HTTPS+SNI требуется curl."; return 1; }
+
+  local list_f="${TMPDIR}/hosts_rt.txt" dead_f="${TMPDIR}/hosts_dead.txt"
+  sed -n '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/p' /etc/hosts | \
+    awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' > "$list_f"
+
+  if [ ! -s "$list_f" ]; then
+    warn "В блоке nfqws-menu нет записей для проверки."
+    return 0
+  fi
+
+  : > "$dead_f"
+  echo
+  info "Проверка текущих записей /etc/hosts (HTTPS + SNI, не DNS)..."
+  local ip domain ok=0 bad=0
+  while IFS="$(printf '\t')" read -r ip domain || [ -n "$ip" ]; do
+    [ -z "$ip" ] || [ -z "$domain" ] && continue
+    if hosts_probe_alive "$ip" "$domain"; then
+      ok=$((ok + 1))
+      printf '  %sOK%s   %-40s → %s (%s)\n' "$GREEN" "$NC" "$domain" "$ip" "$HOSTS_PROBE_CODE"
+    else
+      bad=$((bad + 1))
+      printf '  %sDEAD%s %-40s → %s (%s)\n' "$RED" "$NC" "$domain" "$ip" "${HOSTS_PROBE_CODE:-000}"
+      printf '%s\t%s\n' "$ip" "$domain" >> "$dead_f"
+    fi
+  done < "$list_f"
+
+  info "Живых: ${ok}, мёртвых: ${bad}"
+  [ ! -s "$dead_f" ] && { info "Удалять нечего."; return 0; }
+  confirm_no "Удалить мёртвые записи (${bad} шт.) из /etc/hosts?" || return 0
+
+  backup_file /etc/hosts
+  local tmp_out="${TMPDIR}/hosts_clean.tmp"
+  awk '
+    NR == FNR { dead[$1 SUBSEP $2] = 1; next }
+    /# BEGIN nfqws-menu hosts/ { in_blk = 1; print; next }
+    /# END nfqws-menu hosts/   { in_blk = 0; print; next }
+    in_blk && !/^[[:space:]]*(#|$)/ && NF >= 2 && (($1 SUBSEP $2) in dead) { next }
+    { print }
+  ' "$dead_f" /etc/hosts > "$tmp_out" && mv -f "$tmp_out" /etc/hosts
+  /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+  info "Удалено мёртвых записей: ${bad}, dnsmasq перезагружен."
+}
+
 menu_hosts() {
   local tmp_h="${TMPDIR}/hosts" sec_file="${TMPDIR}/hosts_sec" sel_file="${TMPDIR}/hosts_sel"
   info "Загрузка hosts..."
@@ -2353,6 +2465,7 @@ menu_hosts() {
   done < "$sec_file"
   all_num=$i
   printf "  %d) Все\n" "$all_num"
+  printf "  %s77) Проверить и удалить мёртвые (/etc/hosts)%s\n" "$YELLOW" "$NC"
   printf "  %s88) Удалить записи%s\n" "$RED" "$NC"
   printf "  %s99) Просмотреть записи%s\n" "$YELLOW" "$NC"
   echo "  0) ${LBL_BACK}"
@@ -2360,11 +2473,12 @@ menu_hosts() {
   read_menu "Выберите варианты [0]: " || return 0
   [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] || [ "$CHOICE" = "00" ] && return 0
 
-  local c want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
+  local c want_clean=0 want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
   case $- in *f*) _had_f=1 ;; esac
   set -f
   for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
     case "$c" in
+      77) want_clean=1 ;;
       99) want_view=1 ;;
       88) want_del=1 ;;
       "$all_num") want_all=1 ;;
@@ -2373,6 +2487,11 @@ menu_hosts() {
     esac
   done
   [ "$_had_f" -eq 0 ] && set +f
+
+  if [ "$want_clean" -eq 1 ]; then
+    hosts_cleanup_dead_openwrt
+    return $?
+  fi
 
   if [ "$want_view" -eq 1 ]; then
     echo
@@ -2424,18 +2543,50 @@ menu_hosts() {
     return 1
   fi
 
+  local pairs_raw="${TMPDIR}/hosts_pairs.txt" pairs_alive="${TMPDIR}/hosts_alive.txt" pairs_uniq="${TMPDIR}/hosts_uniq.txt"
+  awk '!/^[[:space:]]*(#|$)/ && NF >= 2 { print $1 "\t" $2 }' "$sel_file" > "$pairs_raw"
+  if [ ! -s "$pairs_raw" ]; then
+    warn "В выбранных секциях нет записей вида IP домен."
+    return 1
+  fi
+
+  : > "$pairs_alive"
+  echo
+  info "Проверка записей (HTTPS + SNI, не DNS)..."
+  local ip domain alive_n=0 skip_n=0
+  while IFS="$(printf '\t')" read -r ip domain || [ -n "$ip" ]; do
+    [ -z "$ip" ] || [ -z "$domain" ] && continue
+    if hosts_probe_alive "$ip" "$domain"; then
+      alive_n=$((alive_n + 1))
+      printf '  %sOK%s   %-40s → %s (%s)\n' "$GREEN" "$NC" "$domain" "$ip" "$HOSTS_PROBE_CODE"
+      printf '%s\t%s\n' "$ip" "$domain" >> "$pairs_alive"
+    else
+      skip_n=$((skip_n + 1))
+      printf '  %sSKIP%s %-40s → %s (%s)\n' "$DIM" "$NC" "$domain" "$ip" "${HOSTS_PROBE_CODE:-000}"
+    fi
+  done < "$pairs_raw"
+
+  if [ ! -s "$pairs_alive" ]; then
+    warn "Нет живых записей для добавления (пропущено: ${skip_n})."
+    return 0
+  fi
+
+  awk -F '\t' '!seen[$2]++ { print $1 " " $2 }' "$pairs_alive" > "$pairs_uniq"
+  local cnt
+  cnt=$(wc -l < "$pairs_uniq" | tr -d ' ')
+  info "К добавлению: ${cnt} (живых пар: ${alive_n}, пропущено: ${skip_n})"
+  confirm_yes "Добавить проверенные записи (${cnt}) в /etc/hosts?" || return 0
+
   backup_file /etc/hosts
   if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
     sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
   fi
   {
     echo "# BEGIN nfqws-menu hosts"
-    cat "$sel_file"
+    cat "$pairs_uniq"
     echo "# END nfqws-menu hosts"
   } >> /etc/hosts
   /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
-  local cnt
-  cnt=$(grep -cvE '^[[:space:]]*(#|$)' "$sel_file" 2>/dev/null || echo "?")
   info "/etc/hosts обновлён (записей: ${cnt}), dnsmasq перезагружен."
 }
 
