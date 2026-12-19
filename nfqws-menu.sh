@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.32-openwrt
+# Версия: 1.0.33-openwrt
 
-SCRIPT_VERSION="1.0.32-openwrt"
+SCRIPT_VERSION="1.0.33-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3900,8 +3900,13 @@ dpi_run_bin() {
 run_dpi_detector() {
   if [ ! -x "$DPI_BIN" ]; then
     if confirm_yes "dpi-detector не установлен. Установить и запустить?"; then
-      dpi_install || return 1
-      dpi_run_bin
+      if dpi_install; then
+        dpi_run_bin
+        pause
+      else
+        pause
+        return 1
+      fi
     fi
     return 0
   fi
