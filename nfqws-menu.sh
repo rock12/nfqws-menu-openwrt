@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.35-openwrt
+# Версия: 1.0.36-openwrt
 
-SCRIPT_VERSION="1.0.35-openwrt"
+SCRIPT_VERSION="1.0.36-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -303,7 +303,7 @@ pkg_update() {
       opkg update
       ;;
     apk)
-      apk update
+      apk update || apk update --allow-untrusted
       ;;
     *)
       error "Пакетный менеджер (opkg/apk) не найден."
@@ -319,7 +319,7 @@ pkg_install() {
       opkg install "$@"
       ;;
     apk)
-      apk --update-cache add "$@"
+      apk --update-cache add "$@" || apk --update-cache add --allow-untrusted "$@"
       ;;
     *)
       return 1
@@ -1713,6 +1713,97 @@ zapret2_edit_lists() {
   done
 }
 
+menu_apk_sig_fix() {
+  if [ "$PKG_MGR" != "apk" ]; then
+    warn "На этом роутере используется opkg (OpenWrt ≤ 24.10) — fix подписи apk нужен только для OpenWrt 25.xx (apk)."
+    pause
+    return 0
+  fi
+
+  local prof="/etc/profile" pmc="/usr/libexec/package-manager-call"
+  while :; do
+    local cli_st="${DIM}выключен${NC}" luci_st="${DIM}выключен${NC}"
+    grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && cli_st="${GREEN}включён${NC}"
+    if [ -f "$pmc" ]; then
+      grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null && luci_st="${GREEN}включён${NC}"
+    else
+      luci_st="${DIM}LuCI не найден${NC}"
+    fi
+
+    echo
+    printf '%s\n' "${BOLD}── Fix подписи apk (OpenWrt 25.xx) ──${NC}"
+    printf "  CLI (/etc/profile):              %s\n" "$cli_st"
+    printf "  LuCI (package-manager-call):     %s\n\n" "$luci_st"
+    echo "  1) Включить fix подписи apk (CLI + LuCI + ключи репозиториев)"
+    echo "  2) Выключить fix подписи apk (откат)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        mkdir -p /etc/apk/keys
+        info "Загрузка публичных ключей репозиториев в /etc/apk/keys/..."
+        local k_ok=0
+        download_file "https://nfqws.github.io/nfqws-keenetic/apk/nfqws-keenetic.pem" "/etc/apk/keys/nfqws-keenetic.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
+        download_file "https://nfqws.github.io/nfqws2-keenetic/apk/nfqws2-keenetic.pem" "/etc/apk/keys/nfqws2-keenetic.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
+        download_file "https://nfqws.github.io/nfqws-keenetic-web/apk/nfqws-keenetic-web.pem" "/etc/apk/keys/nfqws-keenetic-web.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
+        download_file "${ZAPRET2_REL_BASE}/zapret2-dushnilin.pub" "/etc/apk/keys/zapret2-dushnilin.pub" 2>/dev/null && k_ok=$((k_ok + 1)) || true
+        info "Ключей в /etc/apk/keys/: загружено/обновлено ${k_ok}"
+
+        backup_file "$prof"
+        if grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && grep -q '# END nfqws-menu apk-fix' "$prof" 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu apk-fix/,/# END nfqws-menu apk-fix/d' "$prof" 2>/dev/null || true
+        fi
+        _trim_trailing_blank_lines "$prof"
+        {
+          [ -s "$prof" ] && echo ""
+          cat <<'EOF'
+# BEGIN nfqws-menu apk-fix
+apk() {
+  case "$1" in
+    add|update|upgrade|fix|fetch)
+      local sub="$1"
+      shift
+      command apk "$sub" --allow-untrusted "$@"
+      ;;
+    *)
+      command apk "$@"
+      ;;
+  esac
+}
+# END nfqws-menu apk-fix
+EOF
+        } >> "$prof"
+        info "CLI-обёртка apk добавлена в ${prof} (применится в новых сессиях или после: . /etc/profile)."
+
+        if [ -f "$pmc" ]; then
+          if ! grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
+            backup_file "$pmc"
+            sed -i -E 's/(^|[[:space:]])apk[[:space:]]+(add|update|upgrade)([[:space:]]|$)/\1apk \2 --allow-untrusted\3/g' "$pmc" 2>/dev/null || true
+          fi
+          grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null && info "LuCI (${pmc}) пропатчен." || warn "Не удалось пропатчить ${pmc}."
+        fi
+        pause
+        ;;
+      2)
+        if grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && grep -q '# END nfqws-menu apk-fix' "$prof" 2>/dev/null; then
+          backup_file "$prof"
+          sed -i '/# BEGIN nfqws-menu apk-fix/,/# END nfqws-menu apk-fix/d' "$prof" 2>/dev/null || true
+          _trim_trailing_blank_lines "$prof"
+          info "Блок apk-fix удалён из ${prof}."
+        fi
+        if [ -f "$pmc" ] && grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
+          backup_file "$pmc"
+          sed -i 's/ --allow-untrusted//g' "$pmc" 2>/dev/null || true
+          info "Патч LuCI (${pmc}) откачен."
+        fi
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
 menu_install_nfqws() {
   while :; do
     echo
@@ -1721,6 +1812,7 @@ menu_install_nfqws() {
     echo "  2) nfqws2-keenetic    (v2, рекомендуется)"
     echo "  3) nfqws-keenetic-web (веб-интерфейс :90)"
     echo "  4) https-dns-proxy    (DNS over HTTPS)"
+    echo "  5) Fix подписи apk    (OpenWrt 25.xx: без --allow-untrusted)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1728,6 +1820,7 @@ menu_install_nfqws() {
       2) install_nfqws2; pause ;;
       3) install_web; pause ;;
       4) menu_doh_proxy ;;
+      5) menu_apk_sig_fix ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
