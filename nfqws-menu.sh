@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.42-openwrt
+# Версия: 1.0.43-openwrt
 
-SCRIPT_VERSION="1.0.42-openwrt"
+SCRIPT_VERSION="1.0.43-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2901,15 +2901,28 @@ _diag_build_url_file() {
   : > "$out_file"
   case "$mode" in
     youtube)
-      for d in youtu.be youtube.com i.ytimg.com i9.ytimg.com yt3.ggpht.com yt4.ggpht.com \
-               jnn-pa.googleapis.com signaler-pa.youtube.com youtubei.googleapis.com \
-               manifest.googlevideo.com yt3.googleusercontent.com redirector.googlevideo.com \
-               rr4---sn-4g5e6nze.googlevideo.com rr4---sn-5go7yner.googlevideo.com \
-               rr4---sn-q4flrnsl.googlevideo.com rr5---sn-n8v7knez.googlevideo.com \
-               rr2---sn-q4fl6ndl.googlevideo.com rr1---sn-q4fl6n6y.googlevideo.com \
-               rr1---sn-4axm-n8vs.googlevideo.com rr14---sn-n8v7kn7r.googlevideo.com; do
-        printf '%s|https://%s/\n' "$d" "$d" >> "$out_file"
-      done
+      cat > "$out_file" <<'EOF'
+YouTube Короткие ссылки (youtu.be)|https://youtu.be/
+YouTube Основной сайт (youtube.com)|https://www.youtube.com/
+YouTube Превью/Обложки (i.ytimg.com)|https://i.ytimg.com/
+YouTube Превью 2 (i9.ytimg.com)|https://i9.ytimg.com/
+YouTube Аватары/Иконки (yt3.ggpht.com)|https://yt3.ggpht.com/
+YouTube Аватары 2 (yt4.ggpht.com)|https://yt4.ggpht.com/
+YouTube Статика (yt3.googleusercontent)|https://yt3.googleusercontent.com/
+YouTube API (youtubei.googleapis)|https://youtubei.googleapis.com/
+YouTube Сигналы (signaler-pa)|https://signaler-pa.youtube.com/
+YouTube Защита/Токены (jnn-pa)|https://jnn-pa.googleapis.com/
+YouTube Манифест (manifest.googlevideo)|https://manifest.googlevideo.com/
+YouTube Редиректор (redirector.googlevideo)|https://redirector.googlevideo.com/
+YouTube Видео CDN #1 (rr4---sn-4g5e6nze)|https://rr4---sn-4g5e6nze.googlevideo.com/
+YouTube Видео CDN #2 (rr4---sn-5go7yner)|https://rr4---sn-5go7yner.googlevideo.com/
+YouTube Видео CDN #3 (rr4---sn-q4flrnsl)|https://rr4---sn-q4flrnsl.googlevideo.com/
+YouTube Видео CDN #4 (rr5---sn-n8v7knez)|https://rr5---sn-n8v7knez.googlevideo.com/
+YouTube Видео CDN #5 (rr2---sn-q4fl6ndl)|https://rr2---sn-q4fl6ndl.googlevideo.com/
+YouTube Видео CDN #6 (rr1---sn-q4fl6n6y)|https://rr1---sn-q4fl6n6y.googlevideo.com/
+YouTube Видео CDN #7 (rr1---sn-4axm-n8vs)|https://rr1---sn-4axm-n8vs.googlevideo.com/
+YouTube Видео CDN #8 (rr14---sn-n8v7kn7r)|https://rr14---sn-n8v7kn7r.googlevideo.com/
+EOF
       ;;
     domain)
       for d in $(printf '%s' "$custom_input" | tr ',;' '  '); do
@@ -2917,40 +2930,40 @@ _diag_build_url_file() {
         [ -z "$d" ] && continue
         host=$(printf '%s' "$d" | sed -E 's#^https?://##; s#/.*##')
         [ -z "$host" ] && continue
-        printf '%s|https://%s/\n' "$host" "$host" >> "$out_file"
+        printf 'Свой домен (%s)|https://%s/\n' "$host" "$host" >> "$out_file"
       done
       ;;
     *)
       cat > "$out_file" <<'EOF'
-youtube.com|https://www.youtube.com/
-googlevideo|https://redirector.googlevideo.com/
-discord.com|https://discord.com/
-x.com|https://x.com/
-instagram.com|https://instagram.com/
-facebook.com|https://facebook.com/
-rutracker.org|https://rutracker.org/
-rutor.info|https://rutor.info/
-nnmclub.to|https://nnmclub.to/
-ntc.party|https://ntc.party/
-openwrt.org|https://openwrt.org/
-downloads.openwrt.org|https://downloads.openwrt.org/
-githubusercontent.com|https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/README.md
-play.google.com|https://play.google.com/
-rutube.ru|https://rutube.ru/
-filmix.my|https://filmix.my/
-cub.red|https://cub.red/
-epidemz.net.co|https://epidemz.net.co/
-anitokyo.tv|https://anitokyo.tv/
-forum.ru-board.com|https://forum.ru-board.com/
-gosuslugi.ru|https://www.gosuslugi.ru/
-nalog.ru|https://nalog.ru/
+YouTube Веб (www.youtube.com)|https://www.youtube.com/
+YouTube Видео/Стримы (redirector.googlevideo)|https://redirector.googlevideo.com/
+Discord Клиент/Веб (discord.com)|https://discord.com/
+X / Twitter (x.com)|https://x.com/
+Instagram (instagram.com)|https://instagram.com/
+Facebook (facebook.com)|https://facebook.com/
+RuTracker (rutracker.org)|https://rutracker.org/
+Rutor (rutor.info)|https://rutor.info/
+NNM-Club (nnmclub.to)|https://nnmclub.to/
+NTC.party Форум (ntc.party)|https://ntc.party/
+OpenWrt Сайт (openwrt.org)|https://openwrt.org/
+OpenWrt Пакеты (downloads.openwrt.org)|https://downloads.openwrt.org/
+GitHub Raw (raw.githubusercontent)|https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/README.md
+Google Play (play.google.com)|https://play.google.com/
+RuTube (rutube.ru)|https://rutube.ru/
+Filmix (filmix.my)|https://filmix.my/
+CUB (cub.red)|https://cub.red/
+Epidemz (epidemz.net.co)|https://epidemz.net.co/
+AniTokyo (anitokyo.tv)|https://anitokyo.tv/
+Ru-Board (forum.ru-board.com)|https://forum.ru-board.com/
+Госуслуги (gosuslugi.ru)|https://www.gosuslugi.ru/
+Налоговая (nalog.ru)|https://nalog.ru/
 EOF
       ;;
   esac
 }
 
 _diag_check_one_url() {
-  local label="$1" url="$2" ok_file="$3" verbose="$4" ok=0
+  local label="$1" url="$2" ok_file="$3" detail_file="$4" verbose="$5" ok=0
   if command -v curl >/dev/null 2>&1; then
     if curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
        --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
@@ -2962,22 +2975,25 @@ _diag_check_one_url() {
   fi
   if [ "$ok" -eq 1 ]; then
     printf '1\n' >> "$ok_file"
+    printf 'OK|%s\n' "$label" >> "$detail_file"
     [ "$verbose" -eq 1 ] && printf '  %s[ OK ]%s %s\n' "$GREEN" "$NC" "$label"
   else
+    printf 'FAIL|%s\n' "$label" >> "$detail_file"
     [ "$verbose" -eq 1 ] && printf '  %s[FAIL]%s %s\n' "$RED" "$NC" "$label"
   fi
 }
 
 _diag_check_urls_file() {
   local url_file="$1" verbose="${2:-0}" parallel=6 run=0
-  local ok_file="${MENU_TMPDIR}/diag_ok.$$" line label link
+  local ok_file="${MENU_TMPDIR}/diag_ok.$$" detail_file="${MENU_TMPDIR}/diag_last_detail.txt" label link
   : > "$ok_file"
+  : > "$detail_file"
   DIAG_LAST_TOTAL=$(wc -l < "$url_file" 2>/dev/null | tr -d ' ')
   [ -z "$DIAG_LAST_TOTAL" ] && DIAG_LAST_TOTAL=0
 
   while IFS='|' read -r label link || [ -n "$label" ]; do
     [ -z "$label" ] || [ -z "$link" ] && continue
-    _diag_check_one_url "$label" "$link" "$ok_file" "$verbose" &
+    _diag_check_one_url "$label" "$link" "$ok_file" "$detail_file" "$verbose" &
     run=$((run + 1))
     if [ "$run" -ge "$parallel" ]; then
       wait
@@ -2989,6 +3005,18 @@ _diag_check_urls_file() {
   DIAG_LAST_OK=$(wc -l < "$ok_file" 2>/dev/null | tr -d ' ')
   [ -z "$DIAG_LAST_OK" ] && DIAG_LAST_OK=0
   rm -f "$ok_file" 2>/dev/null || true
+}
+
+_diag_print_detail_file() {
+  local detail_file="$1" st lbl
+  [ -s "$detail_file" ] || return 0
+  sort "$detail_file" | while IFS='|' read -r st lbl; do
+    if [ "$st" = "OK" ]; then
+      printf '  %s[ OK ]%s %s\n' "$GREEN" "$NC" "$lbl"
+    else
+      printf '  %s[FAIL]%s %s\n' "$RED" "$NC" "$lbl"
+    fi
+  done
 }
 
 diag_test_current() {
@@ -3102,6 +3130,7 @@ _diag_bench_zapret2() {
       best_score="$score"
       best_strat="$bat"
       best_bat="$tmp_bat"
+      cp -f "${MENU_TMPDIR}/diag_last_detail.txt" "${MENU_TMPDIR}/diag_best_detail.txt" 2>/dev/null || true
     fi
   done < "$bat_list_file"
 
@@ -3112,6 +3141,11 @@ _diag_bench_zapret2() {
     printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (подходящая стратегия не найдена) ──${NC}"
   fi
   sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-34s %s\n", $2, $4}'
+  if [ "$best_score" -gt 0 ] && [ -s "${MENU_TMPDIR}/diag_best_detail.txt" ]; then
+    echo
+    printf '%s\n' "${BOLD}── Что именно пробивает лучшая стратегия (${best_strat}: ${best_score}/${total}) ──${NC}"
+    _diag_print_detail_file "${MENU_TMPDIR}/diag_best_detail.txt"
+  fi
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
     _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || true
@@ -3244,6 +3278,7 @@ diag_auto_benchmark() {
       best_score="$score"
       best_strat="$s"
       cp -f "$tmp_conf" "$best_conf"
+      cp -f "${MENU_TMPDIR}/diag_last_detail.txt" "${MENU_TMPDIR}/diag_best_detail.txt" 2>/dev/null || true
     fi
   done
 
@@ -3254,6 +3289,11 @@ diag_auto_benchmark() {
     printf '%s\n' "${BOLD}── Итоги автоподбора (подходящая стратегия не найдена) ──${NC}"
   fi
   sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-28s %s\n", $2, $3}'
+  if [ "$best_score" -gt 0 ] && [ -s "${MENU_TMPDIR}/diag_best_detail.txt" ]; then
+    echo
+    printf '%s\n' "${BOLD}── Что именно пробивает лучшая стратегия (${best_strat}: ${best_score}/${total}) ──${NC}"
+    _diag_print_detail_file "${MENU_TMPDIR}/diag_best_detail.txt"
+  fi
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
     cp -f "$best_conf" "$conf"
@@ -3290,11 +3330,11 @@ menu_diag() {
   while :; do
     echo
     printf '%s\n' "${BOLD}── ${LBL_M13} ──${NC}"
-    echo "  1) Быстрая проверка сайтов и служб (nfqws / zapret2 / DoH)"
-    echo "  2) Тест текущей стратегии (полный список + YouTube CDN)"
-    echo "  3) Автоподбор стратегии (полный список сайтов + контрольный тест)"
-    echo "  4) Автоподбор стратегии по своему домену (x.com, rutracker.org ...)"
-    echo "  5) Автоподбор стратегии для YouTube (YouTube + googlevideo CDN)"
+    echo "  1) Быстрая проверка сайтов и служб (статус nfqws / zapret2 / DoH + 5 ключевых сайтов)"
+    echo "  2) Тест текущей стратегии (22 сервиса + 20 узлов YouTube/CDN с разбором [OK]/[FAIL])"
+    echo "  3) Автоподбор стратегии (YouTube, Discord, X, Meta, торренты, форумы + контрольный тест)"
+    echo "  4) Автоподбор стратегии по своему домену (подбор под конкретные сайты/приложения)"
+    echo "  5) Автоподбор стратегии для YouTube (веб + превью + API + googlevideo CDN)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
