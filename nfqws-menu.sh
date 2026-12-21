@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.39-openwrt
+# Версия: 1.0.40-openwrt
 
-SCRIPT_VERSION="1.0.39-openwrt"
+SCRIPT_VERSION="1.0.40-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4583,7 +4583,7 @@ draw_menu() {
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
   printf "      11. %-22s  12. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
   printf "      13. %-22s  14. %s\n" "dpi-detector" "AmneziaWG"
-  printf "      15. %s\n" "Fix подписи apk (OpenWrt 25.xx)"
+  printf "      15. %-22s  16. %s\n" "Fix подписи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
   printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
@@ -4644,6 +4644,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   13, dpi        Запуск dpi-detector (алиас: dpi-detector)
   14, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
   15, apk-fix    Fix подписи apk для OpenWrt 25.xx (CLI + LuCI)
+  16, mirrors    Смена зеркал репозиториев OpenWrt (opkg / apk)
   S              Сервисные утилиты
   u, U           Обновить пакеты
   77             Смена языка интерфейса (RU / EN)
@@ -4671,6 +4672,7 @@ dispatch_choice() {
     13|dpi|dpi-detector) run_dpi_detector ;;
     14|awg)              run_awg_install ;;
     15|apk-fix|sigfix)   menu_apk_sig_fix ;;
+    16|mirrors|mirror)   menu_openwrt_mirrors ;;
     S|s)             menu_service ;;
     77)              menu_change_language ;;
     88)              menu_remove ;;
@@ -4702,7 +4704,7 @@ while :; do
   rc=$?
   [ "$rc" -eq 2 ] && break
   case "$main_choice" in
-    1|9|10|11|12|13|15|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|apk-fix|sigfix|diag|test) ;;
+    1|9|10|11|12|13|15|16|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|apk-fix|sigfix|mirrors|mirror|diag|test) ;;
     *) pause ;;
   esac
 done
