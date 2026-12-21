@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.38-openwrt
+# Версия: 1.0.39-openwrt
 
-SCRIPT_VERSION="1.0.38-openwrt"
+SCRIPT_VERSION="1.0.39-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1763,7 +1763,10 @@ apk() {
     add|update|upgrade|fix|fetch)
       local sub="$1"
       shift
-      command apk "$sub" --allow-untrusted "$@"
+      case " $* " in
+        *" --allow-untrusted "*) command apk "$sub" "$@" ;;
+        *) command apk "$sub" --allow-untrusted "$@" ;;
+      esac
       ;;
     *)
       command apk "$@"
@@ -1778,7 +1781,11 @@ EOF
         if [ -f "$pmc" ]; then
           if ! grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
             backup_file "$pmc"
-            sed -i -E 's/(^|[[:space:]])apk[[:space:]]+(add|update|upgrade)([[:space:]]|$)/\1apk \2 --allow-untrusted\3/g' "$pmc" 2>/dev/null || true
+            if grep -q 'action="add"' "$pmc" 2>/dev/null; then
+              sed -i 's/action="add"/action="add --allow-untrusted"/g' "$pmc" 2>/dev/null || true
+            else
+              sed -i -E 's/(^|[[:space:]])apk[[:space:]]+(add|update|upgrade)([[:space:]]|$)/\1apk \2 --allow-untrusted\3/g' "$pmc" 2>/dev/null || true
+            fi
           fi
           grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null && info "LuCI (${pmc}) пропатчен." || warn "Не удалось пропатчить ${pmc}."
         fi
