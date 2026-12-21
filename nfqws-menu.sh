@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.47-openwrt
+# Версия: 1.0.48-openwrt
 
-SCRIPT_VERSION="1.0.47-openwrt"
+SCRIPT_VERSION="1.0.48-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3416,11 +3416,20 @@ EOF
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
     elif [ "$mode" = "wssize" ]; then
+      mkdir -p /etc/nfqws2/lists
+      [ -s /etc/nfqws2/lists/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /etc/nfqws2/lists/ggc.list 2>/dev/null || : > /etc/nfqws2/lists/ggc.list
+      [ -f /etc/nfqws2/lists/ipset_exclude.list ] || : > /etc/nfqws2/lists/ipset_exclude.list
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
       cat >> "$n2_conf" <<'EOF'
 # BEGIN nfqws-menu YT-Fix
 # YT-Fix: wssize
 NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--ipset=/etc/nfqws2/lists/ggc.list
+--ipset-exclude=/etc/nfqws2/lists/ipset_exclude.list
+--filter-tcp=443 --filter-l7=tls
+--lua-desync=wssize:wsize=1:scale=1
+--lua-desync=multidisorder:pos=midsld
 --new
 --filter-tcp=443 --filter-l7=tls
 --hostlist-domains=googlevideo.com,gvt1.com
@@ -3461,7 +3470,10 @@ EOF
       if [ "$mode" = "circular" ]; then
         block="--new --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --filter-tcp=443 --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
       elif [ "$mode" = "wssize" ]; then
-        block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
+        mkdir -p /opt/zapret2/ipset
+        [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
+        [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
+        block="--new --ipset=/opt/zapret2/ipset/ggc.list --ipset-exclude=/opt/zapret2/ipset/zapret-ip-exclude.txt --filter-tcp=443 --filter-l7=tls --lua-desync=wssize:wsize=1:scale=1 --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
       else
         block="--new --filter-udp=443 --filter-l7=quic --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com --payload=quic_initial --lua-desync=drop:dir=out --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1"
       fi
