@@ -4,37 +4,50 @@
 
 ## Возможности
 
-### NFQWS / NFQWS2 (`1..9`)
-- **Установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)**
-- Выбор любой из 51 стратегии `nfqws1` / `nfqws2` с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
-- Обновление `ipset.list` (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
-- Загрузка `rkn.list` (125k+ доменов) и обход блокировки DoT/DoH в `NFQWS_ARGS_CUSTOM`
-- Смена активных `fake:blob` и обновление `/etc/hosts` по секциям (`#githubusercontent`, `#telegram` и др.) с перезагрузкой `dnsmasq`
-- **Game Filter (`1024-65535`)** для `nfqws2` (`menu 8` / `menu game`)
-- **Проверка доступности и автоподбор стратегии** (`menu 9` / `menu diag`):
-  - **Быстрая проверка (`9 → 1`)**: статус `nfqws` / `nfqws2`, `zapret2`, `https-dns-proxy (DoH)`, модулей `NFQUEUE` и доступности YouTube, GoogleVideo, Discord, Cloudflare, GitHub
-  - **Автоподбор (`9 → 2`)**: работает для **обоих движков** — перебирает стратегии `rndnaame/nfqws-menu` для `nfqws`/`nfqws2` и автоматически адаптирует `.bat`-стратегии `Flowseal` для `zapret2` (с сохранением и откатом исходного UCI при отмене или неудаче)
+### Установка и система (`1..4`)
+- **`1. Установка NFQWS / NFQWS2 / Web / DoH`** — установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)
+- **`2. zapret2 + LuCI и стратегии Flowseal`** — установка и управление [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с ключом `zapret2-dushnilin.pub` и `.ipk`) со взаимным исключением с `nfqws*-keenetic`:
+  - Загрузка `blobs`, `lua` и списков из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) с маппингом на файлы LuCI:
+    - `list-google.txt` → `zapret-hosts-google.txt` (*Google hostname entries*)
+    - `list-general.txt` → `zapret-hosts-user.txt` (*User hostname entries*)
+    - `list-exclude.txt` → `zapret-hosts-user-exclude.txt` (*User excluded hostname entries*)
+    - `ipset-exclude.txt` → `zapret-ip-exclude.txt` (*Excluded IP entries*)
+    - `.service/ipset-service.txt` (~530 КБ) → `cust4.txt` (*Custom file #4*, чтобы `User IP entries` оставался лёгким для ручных IP)
+    - `list-general-user.txt` / `list-exclude-user.txt` → `cust1.txt` / `cust2.txt`
+  - Автоконвертация Windows `.bat`-стратегий Flowseal в OpenWrt UCI (`NFQWS2_PORTS_TCP`, `NFQWS2_PORTS_UDP`, `NFQWS2_OPT`) с поддержкой Game Filter
+  - Встроенный **редактор списков (`2 → 7`)**: поиск, добавление, удаление, просмотр целиком / через `less` и редактирование в **`nano`** (с автоустановкой)
+  - Быстрый доступ к **`https-dns-proxy` (`2 → 8`)** и **`Fix YouTube` (`2 → 9`)**
+- **`3. Fix подписи apk (OpenWrt 25.xx)`** — загрузка публичных ключей репозиториев, обёртка CLI в `/etc/profile` и патч LuCI `package-manager-call`, чтобы не вводить `--allow-untrusted` при каждой установке сторонних пакетов (с откатом)
+- **`4. Зеркала OpenWrt (opkg / apk)`** — переключение официальных фидов (`distfeeds`) на зеркала (Яндекс, МИФИ, `downloads.openwrt.org` или свой URL) с бэкапом и проверкой индекса
 
-### ZAPRET2 + LuCI (`10`)
-- Установка/удаление **`zapret2` + `luci-app-zapret2`** из релизов [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с ключом `zapret2-dushnilin.pub` и `.ipk`) со взаимным исключением с `nfqws*-keenetic`
-- Загрузка `blobs`, `lua` и списков из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) с маппингом на файлы LuCI:
-  - `list-google.txt` → `zapret-hosts-google.txt` (*Google hostname entries*)
-  - `list-general.txt` → `zapret-hosts-user.txt` (*User hostname entries*)
-  - `list-exclude.txt` → `zapret-hosts-user-exclude.txt` (*User excluded hostname entries*)
-  - `ipset-exclude.txt` → `zapret-ip-exclude.txt` (*Excluded IP entries*)
-  - `.service/ipset-service.txt` (~530 КБ) → `cust4.txt` (*Custom file #4*, чтобы `User IP entries` оставался лёгким для ручных IP)
-  - `list-general-user.txt` / `list-exclude-user.txt` → `cust1.txt` / `cust2.txt`
-- Автоконвертация Windows `.bat`-стратегий Flowseal в OpenWrt UCI (`NFQWS2_PORTS_TCP`, `NFQWS2_PORTS_UDP`, `NFQWS2_OPT`) с поддержкой Game Filter
-- Встроенный **редактор списков (`10 → 7`)**: поиск, добавление, удаление, просмотр целиком / через `less` и редактирование в **`nano`** (с автоустановкой)
-- Встроенный пункт **`10 → 8`** для установки и настройки **`https-dns-proxy` (DoH)**
+### Стратегии, списки и YouTube (`5..12`)
+- **`5. Выбор стратегии (nfqws / nfqws2)`** — выбор любой из 51+ стратегий с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
+- **`6. Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)`** — комплексный обход проблем с загрузкой видео и застрявшими кэшами GGC (адаптировано отдельно под `nfqws2-keenetic` и `zapret2` с приоритетом профиля перед общими правилами):
+  - Блокировка QUIC (`UDP/443 → reject` в `nftables`) для принудительного отката браузеров на TCP
+  - Блокировка проблемных GGC-кэшей через `NXDOMAIN` в `dnsmasq`
+  - Профиль **`Circular`** (6 вариантов `hostfakesplit` с автоперебором при сбое)
+  - Профиль **`WSSize`** (`wsize=1:scale=1/6` + `multidisorder` + база адресов `ggc.list`)
+  - Профиль **`Без fake`** (`multidisorder` + `quic drop`)
+- **`7. Game Filter (1024-65535)`** для `nfqws2` (`menu 7` / `menu game`)
+- **`8. Обновить IPSet List`** (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ggc.list`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
+- **`9. Загрузить rkn.list (125k+)`** и **`10. Обход блокировки DoT/DoH`** в `NFQWS_ARGS_CUSTOM`
+- **`11. Смена активных fake:blob`**
+- **`12. Обновление /etc/hosts (+ превью YT)`** — обновление по секциям (`#githubusercontent`, `#telegram` и др.) с перезагрузкой `dnsmasq`, а также **подбор и закрепление живого IP для превью YouTube (`i.ytimg.com`..`i9.ytimg.com`)** (`12 → 55` / `66`)
 
-### Утилиты (`11..14`) и Сервис (`S`, `77`, `88`, `99`)
-- **`11. warpscout`** — установка, регистрация WARP, сканирование эндпоинтов, `find-junk`, применение в OpenWrt UCI (`wireguard` / `amneziawg` + `firewall`), проверка туннеля
-- **`12. TG WS Proxy`** из `Zapret-Manager` — `sTGWS` (beta), `SOCKS5 (Go, :2080)`, `Rust (:2443)`, `MTProto (:1443)`
-- **`13. dpi-detector`** — установка, запуск, обновление и удаление
-- **`14. AmneziaWG`** — установка `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`
-- **`S` (Сервис):** обновление пакетов, починка `opkg`/`apk`, проверка `kmod` NFQUEUE, рестарт служб, **FIX для Flow Offloading (`firewall4`)** (`S → 5`), бэкап/восстановление конфигов в `tar.gz` (`S → 6/7`), очистка логов `/var/log/nfqws*.log` (`S → 8`), проверка места в `/overlay`
-- **`99`:** сброс кэша и самообновление скрипта из `rock12/nfqws-menu-openwrt` с проверкой `sh -n`
+### Проверка и автоподбор (`13`)
+- **`13. Тест сайтов, YouTube CDN и автоподбор стратегий`** (`menu 13` / `menu diag`):
+  - **Быстрая проверка (`13 → 1`)**: статус `nfqws` / `nfqws2`, `zapret2`, `https-dns-proxy (DoH)`, модулей `NFQUEUE`, тест доступности сайтов (YouTube, GoogleVideo, Discord, Cloudflare, GitHub и др.) и тест YouTube CDN
+  - **Автоподбор (`13 → 2`)**: работает для **обоих движков** — перебирает стратегии `rndnaame/nfqws-menu` для `nfqws`/`nfqws2` и автоматически адаптирует `.bat`-стратегии `Flowseal` для `zapret2` (с сохранением и откатом исходного UCI при отмене или неудаче)
+
+### Утилиты (`14..17`) и Сервис (`S`, `77`, `88`, `99`)
+- **`14. warpscout`** — установка, регистрация WARP, сканирование эндпоинтов, `find-junk`, применение в OpenWrt UCI (`wireguard` / `amneziawg` + `firewall`), проверка туннеля
+- **`15. TG WS Proxy`** из `Zapret-Manager` — `sTGWS` (beta), `SOCKS5 (Go, :2080)`, `Rust (:2443)`, `MTProto (:1443)`
+- **`16. dpi-detector`** — установка, запуск, обновление и удаление
+- **`17. AmneziaWG`** — установка `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`
+- **`S` (Сервис):** обновление пакетов, починка `opkg`/`apk`, проверка `kmod` NFQUEUE, рестарт служб, **FIX для Flow Offloading (`firewall4`)** (`S → 5`), бэкап/восстановление конфигов в `tar.gz` (`S → 6/7`), очистка логов `/var/log/nfqws*.log` (`S → 8`), смена зеркал OpenWrt (`S → 9`)
+- **`77`:** смена языка интерфейса (`RU` / `EN`)
+- **`88`:** удаление пакетов
+- **`99`:** сброс кэша и самообновление скрипта из `rock12/nfqws-menu-openwrt` с проверкой синтаксиса `sh -n` и целостности
 
 ---
 
@@ -73,15 +86,23 @@ mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://raw.gi
 ```sh
 menu              # интерактивное меню
 menu 1            # установка nfqws / nfqws2 / web / https-dns-proxy
+menu 2            # меню zapret2 + LuCI и Flowseal (алиас: menu z2 / zapret2)
+menu 3            # fix подписи apk для OpenWrt 25.xx (алиас: menu apk-fix)
+menu 4            # смена зеркал OpenWrt (алиас: menu mirrors)
+menu 5            # выбор стратегии nfqws / nfqws2 (алиас: menu strategy)
+menu 6            # Fix YouTube: GGC / QUIC / Circular / WSSize / Без fake (алиас: menu yt / youtube)
+menu 7            # Game Filter для nfqws2 (алиас: menu game)
+menu 8            # обновить IPSet List (алиас: menu ipset)
+menu 9            # загрузить rkn.list (алиас: menu rkn)
+menu 10           # обход блокировки DoT/DoH (алиас: menu doh)
+menu 11           # смена активных fake:blob (алиас: menu blob)
+menu 12           # обновление /etc/hosts + подбор IP для превью YT (алиас: menu hosts)
+menu 13           # проверка сайтов, YouTube CDN и автоподбор (алиас: menu diag / test)
+menu 14           # запуск warpscout (алиас: menu warp / warpscout)
+menu 15           # запуск TG WS Proxy (алиас: menu tg / tgws)
+menu 16           # запуск dpi-detector (алиас: menu dpi)
+menu 17           # установка AmneziaWG (алиас: menu awg)
 menu hdp          # настройка DNS over HTTPS (алиас: menu doh-proxy)
-menu 2            # выбор стратегии nfqws
-menu 8            # Game Filter для nfqws2 (алиас: menu game)
-menu 9            # проверка служб/сайтов и автоподбор для nfqws и zapret2 (алиас: menu diag)
-menu 10           # меню zapret2 + LuCI и Flowseal (алиас: menu z2 / zapret2)
-menu 11           # запуск warpscout (алиас: menu warp / warpscout)
-menu 12           # запуск TG WS Proxy (алиас: menu tg / tgws)
-menu 13           # запуск dpi-detector (алиас: menu dpi)
-menu 14           # установка AmneziaWG (алиас: menu awg)
 menu S            # сервисные утилиты (FIX Flow Offloading, бэкапы, логи)
 menu 77           # смена языка интерфейса (RU / EN)
 menu 99           # самообновление скрипта и сброс кэша
