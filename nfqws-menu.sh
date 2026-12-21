@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.50-openwrt
+# Версия: 1.0.51-openwrt
 
-SCRIPT_VERSION="1.0.50-openwrt"
+SCRIPT_VERSION="1.0.51-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1266,6 +1266,7 @@ menu_zapret2() {
     echo "  6) Удалить zapret2 + LuCI"
     echo "  7) Редактор списков (найти / добавить / удалить IP или домен)"
     echo "  8) DNS over HTTPS (https-dns-proxy)"
+    echo "  9) Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1277,6 +1278,7 @@ menu_zapret2() {
       6) zapret2_uninstall; pause ;;
       7) zapret2_edit_lists ;;
       8) menu_doh_proxy ;;
+      9) menu_youtube_ggc_fix ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
@@ -3558,7 +3560,17 @@ EOF
       else
         block="--new --filter-udp=443 --filter-l7=quic --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com --payload=quic_initial --lua-desync=drop:dir=out --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1"
       fi
-      uci_set_val "zapret2.config.NFQWS2_OPT" "${cur_opt} ${block}" 2>/dev/null || true
+      local blobs rest_opt new_opt
+      block="${block#--new }"
+      blobs=$(printf '%s' "$cur_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
+      rest_opt=$(printf '%s' "$cur_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+      if [ -n "$rest_opt" ]; then
+        new_opt="${blobs}${block} --new ${rest_opt}"
+      else
+        new_opt="${blobs}${block}"
+      fi
+      new_opt=$(printf '%s' "$new_opt" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
       uci commit zapret2 2>/dev/null || true
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode"
       [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
