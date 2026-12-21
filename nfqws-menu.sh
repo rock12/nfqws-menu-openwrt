@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.44-openwrt
+# Версия: 1.0.45-openwrt
 
-SCRIPT_VERSION="1.0.44-openwrt"
+SCRIPT_VERSION="1.0.45-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3336,27 +3336,143 @@ _yt_ensure_dnsmasq_confdir() {
   fi
 }
 
+_yt_apply_custom_profile() {
+  local mode="$1" # circular | nofake | off
+  local n2_conf="/etc/nfqws2/nfqws2.conf"
+  local z2_bak="${MENU_DIR}/z2_yt_orig.opt"
+  local applied=0
+
+  # 1) nfqws2-keenetic
+  if [ -f "$n2_conf" ]; then
+    backup_file "$n2_conf"
+    if grep -q '# BEGIN nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null && grep -q '# END nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null; then
+      sed -i '/# BEGIN nfqws-menu YT-Fix/,/# END nfqws-menu YT-Fix/d' "$n2_conf"
+    fi
+    _trim_trailing_blank_lines "$n2_conf"
+    if [ "$mode" = "circular" ]; then
+      mkdir -p /etc/nfqws2/lua /etc/nfqws2/lists
+      [ -f /etc/nfqws2/lists/exclude.list ] || : > /etc/nfqws2/lists/exclude.list
+      [ -s /etc/nfqws2/lua/zapret-auto.lua ] || download_file "${RAW_BASE}/strategies/lua/zapret-auto.lua" /etc/nfqws2/lua/zapret-auto.lua 2>/dev/null || true
+      [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
+      cat >> "$n2_conf" <<'EOF'
+# BEGIN nfqws-menu YT-Fix
+# YT-Fix: circular
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--hostlist-domains=googlevideo.com,gvt1.com
+--hostlist-exclude=/etc/nfqws2/lists/exclude.list
+--filter-tcp=443
+--out-range=-s34228
+--in-range=-s5556
+--lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset
+--in-range=x
+--payload=tls_client_hello
+--lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1
+--lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2
+--lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3
+--lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4
+--lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5
+--lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
+# END nfqws-menu YT-Fix
+EOF
+      if ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
+        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
+      fi
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
+    elif [ "$mode" = "nofake" ]; then
+      [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
+      cat >> "$n2_conf" <<'EOF'
+# BEGIN nfqws-menu YT-Fix
+# YT-Fix: nofake
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--filter-udp=443 --filter-l7=quic
+--hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com
+--payload=quic_initial
+--lua-desync=drop:dir=out
+--new
+--filter-tcp=443 --filter-l7=tls
+--hostlist-domains=googlevideo.com,gvt1.com
+--payload=tls_client_hello
+--lua-desync=multidisorder:pos=1,midsld,sniext+1"
+# END nfqws-menu YT-Fix
+EOF
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
+    else
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
+    fi
+  fi
+
+  # 2) zapret2 (UCI)
+  if zapret2_is_installed && command -v uci >/dev/null 2>&1; then
+    local cur_opt base_opt block=""
+    backup_file /etc/config/zapret2
+    if [ "$mode" = "off" ]; then
+      if [ -f "$z2_bak" ]; then
+        base_opt=$(cat "$z2_bak" 2>/dev/null || true)
+        uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" 2>/dev/null || true
+        uci commit zapret2 2>/dev/null || true
+        rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
+        [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+        applied=1
+      fi
+    else
+      if [ ! -f "$z2_bak" ]; then
+        cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
+        mkdir -p "$MENU_DIR"
+        printf '%s' "$cur_opt" > "$z2_bak"
+      else
+        cur_opt=$(cat "$z2_bak" 2>/dev/null || true)
+      fi
+      if [ "$mode" = "circular" ]; then
+        block="--new --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --filter-tcp=443 --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
+      else
+        block="--new --filter-udp=443 --filter-l7=quic --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com --payload=quic_initial --lua-desync=drop:dir=out --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1"
+      fi
+      uci_set_val "zapret2.config.NFQWS2_OPT" "${cur_opt} ${block}" 2>/dev/null || true
+      uci commit zapret2 2>/dev/null || true
+      printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode"
+      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+      applied=1
+    fi
+  fi
+
+  [ "$applied" -eq 1 ]
+}
+
 menu_youtube_ggc_fix() {
   local quic_nft="/etc/nftables.d/90-nfqws-block-quic.nft"
   local ggc_conf="/etc/dnsmasq.d/nfqws-yt-ggc.conf"
   while :; do
-    local quic_st="${DIM}выключен${NC}" ggc_cnt=0 doh_st="${DIM}не установлен${NC}"
+    local quic_st="${DIM}выключен${NC}" ggc_cnt=0 doh_st="${DIM}не установлен${NC}" yt_prof="${DIM}выключен${NC}"
     [ -f "$quic_nft" ] && quic_st="${GREEN}включён (UDP/443 → reject)${NC}"
     [ -f "$ggc_conf" ] && ggc_cnt=$(grep -c '^address=/' "$ggc_conf" 2>/dev/null || echo 0)
     if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
       pidof https-dns-proxy >/dev/null 2>&1 && doh_st="${GREEN}активен ($(doh_proxy_status))${NC}" || doh_st="${YELLOW}остановлен${NC}"
+    fi
+    if grep -q '# YT-Fix: circular' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "circular" ]; then
+      yt_prof="${GREEN}Circular (hostfakesplit x6)${NC}"
+    elif grep -q '# YT-Fix: nofake' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "nofake" ]; then
+      yt_prof="${GREEN}Без fake (multidisorder + drop QUIC)${NC}"
     fi
 
     echo
     printf '%s\n' "${BOLD}── Fix YouTube (зависание GGC-кэшей / QUIC) ──${NC}"
     printf "  Блокировка QUIC (UDP/443):       %s\n" "$quic_st"
     printf "  Отсечено мёртвых GGC (NXDOMAIN): %s\n" "${CYAN}${ggc_cnt} шт.${NC}"
+    printf "  Профиль YouTube:                 %s\n" "$yt_prof"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
     echo "  1) Включить/выключить блокировку QUIC (UDP/443 → reject, быстрый откат на TCP)"
     echo "  2) Проверить GGC-кэши (rr*.googlevideo.com) и отсечь мёртвые (NXDOMAIN)"
     echo "  3) Добавить зависший GGC-домен в NXDOMAIN вручную"
-    echo "  4) Проверить списки googlevideo.com в zapret2 / nfqws2"
+    echo "  4) Проверить списки googlevideo.com + gvt1.com в zapret2 / nfqws2"
     echo "  5) Очистить заблокированные GGC-кэши (сбросить NXDOMAIN)"
+    echo "  6) Профиль YouTube Circular (авторотация hostfakesplit для googlevideo/gvt1)"
+    echo "  7) Профиль YouTube без fake (multidisorder + drop QUIC)"
+    echo "  8) Отключить кастомный профиль YouTube (откат)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3452,11 +3568,11 @@ EOF
         if [ "$f_ok" -eq 0 ]; then
           warn "googlevideo.com не найден в активных списках. Добавляю в доступный user-список..."
           if [ -d /opt/zapret2/ipset ]; then
-            printf 'googlevideo.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /opt/zapret2/ipset/zapret-hosts-google.txt
+            printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /opt/zapret2/ipset/zapret-hosts-google.txt
             [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
             info "Добавлено в /opt/zapret2/ipset/zapret-hosts-google.txt"
           elif [ -d /etc/nfqws2/lists ]; then
-            printf 'googlevideo.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /etc/nfqws2/lists/user.list
+            printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /etc/nfqws2/lists/user.list
             [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart >/dev/null 2>&1 || true
             info "Добавлено в /etc/nfqws2/lists/user.list"
           fi
@@ -3471,6 +3587,27 @@ EOF
         else
           info "Список заблокированных GGC-кэшей уже пуст."
         fi
+        pause
+        ;;
+      6)
+        if _yt_apply_custom_profile "circular"; then
+          info "Профиль YouTube Circular (hostfakesplit x6 с авторотацией) применён!"
+        else
+          warn "Не найден установленный nfqws2-keenetic или zapret2."
+        fi
+        pause
+        ;;
+      7)
+        if _yt_apply_custom_profile "nofake"; then
+          info "Профиль YouTube без fake (multidisorder + drop QUIC) применён!"
+        else
+          warn "Не найден установленный nfqws2-keenetic или zapret2."
+        fi
+        pause
+        ;;
+      8)
+        _yt_apply_custom_profile "off" >/dev/null 2>&1 || true
+        info "Кастомный профиль YouTube отключён."
         pause
         ;;
       0|00|"") return 0 ;;
