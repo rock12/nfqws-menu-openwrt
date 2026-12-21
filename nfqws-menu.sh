@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.43-openwrt
+# Версия: 1.0.44-openwrt
 
-SCRIPT_VERSION="1.0.43-openwrt"
+SCRIPT_VERSION="1.0.44-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3326,6 +3326,159 @@ diag_auto_benchmark() {
   trap '_on_signal' INT TERM HUP
 }
 
+_yt_ensure_dnsmasq_confdir() {
+  mkdir -p /etc/dnsmasq.d
+  if command -v uci >/dev/null 2>&1; then
+    if ! uci -q get dhcp.@dnsmasq[0].confdir 2>/dev/null | grep -q '/etc/dnsmasq.d'; then
+      uci add_list "dhcp.@dnsmasq[0].confdir=/etc/dnsmasq.d" 2>/dev/null || true
+      uci commit dhcp 2>/dev/null || true
+    fi
+  fi
+}
+
+menu_youtube_ggc_fix() {
+  local quic_nft="/etc/nftables.d/90-nfqws-block-quic.nft"
+  local ggc_conf="/etc/dnsmasq.d/nfqws-yt-ggc.conf"
+  while :; do
+    local quic_st="${DIM}выключен${NC}" ggc_cnt=0 doh_st="${DIM}не установлен${NC}"
+    [ -f "$quic_nft" ] && quic_st="${GREEN}включён (UDP/443 → reject)${NC}"
+    [ -f "$ggc_conf" ] && ggc_cnt=$(grep -c '^address=/' "$ggc_conf" 2>/dev/null || echo 0)
+    if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
+      pidof https-dns-proxy >/dev/null 2>&1 && doh_st="${GREEN}активен ($(doh_proxy_status))${NC}" || doh_st="${YELLOW}остановлен${NC}"
+    fi
+
+    echo
+    printf '%s\n' "${BOLD}── Fix YouTube (зависание GGC-кэшей / QUIC) ──${NC}"
+    printf "  Блокировка QUIC (UDP/443):       %s\n" "$quic_st"
+    printf "  Отсечено мёртвых GGC (NXDOMAIN): %s\n" "${CYAN}${ggc_cnt} шт.${NC}"
+    printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
+    echo "  1) Включить/выключить блокировку QUIC (UDP/443 → reject, быстрый откат на TCP)"
+    echo "  2) Проверить GGC-кэши (rr*.googlevideo.com) и отсечь мёртвые (NXDOMAIN)"
+    echo "  3) Добавить зависший GGC-домен в NXDOMAIN вручную"
+    echo "  4) Проверить списки googlevideo.com в zapret2 / nfqws2"
+    echo "  5) Очистить заблокированные GGC-кэши (сбросить NXDOMAIN)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        if [ -f "$quic_nft" ]; then
+          rm -f "$quic_nft"
+          fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+          info "Блокировка QUIC (UDP/443) отключена."
+        else
+          if [ ! -d /etc/nftables.d ] || ! command -v fw4 >/dev/null 2>&1; then
+            error "Требуется firewall4 (OpenWrt 22.03+)."
+            pause
+            continue
+          fi
+          cat > "$quic_nft" <<'EOF'
+chain forward_nfqws_block_quic {
+	type filter hook forward priority filter - 5; policy accept;
+	udp dport 443 counter reject
+}
+EOF
+          if fw4 check >/dev/null 2>&1; then
+            fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+            info "Блокировка QUIC (UDP/443 → reject) включена — браузеры сразу пойдут по TCP/443."
+          else
+            rm -f "$quic_nft"
+            error "Ошибка проверки правила fw4 check — файл удалён."
+          fi
+        fi
+        pause
+        ;;
+      2)
+        command -v curl >/dev/null 2>&1 || { error "Требуется curl."; pause; continue; }
+        _yt_ensure_dnsmasq_confdir
+        local ggc_list="rr4---sn-4g5e6nze.googlevideo.com rr4---sn-5go7yner.googlevideo.com rr4---sn-q4flrnsl.googlevideo.com rr5---sn-n8v7knez.googlevideo.com rr2---sn-q4fl6ndl.googlevideo.com rr1---sn-q4fl6n6y.googlevideo.com rr1---sn-aj5go5-53.googlevideo.com rr1---sn-4axm-n8vs.googlevideo.com rr14---sn-n8v7kn7r.googlevideo.com rr16---sn-axq7sn76.googlevideo.com rr4---sn-jvhnu5g-c35d.googlevideo.com rr1---sn-8ph2xajvh-5xge.googlevideo.com rr1---sn-xguxaxjvh-gufl.googlevideo.com rr1---sn-gvnuxaxjvh-jx3z.googlevideo.com rr1---sn-gvnuxaxjvh-jx3l.googlevideo.com rr1---sn-gvnuxaxjvh-o8ge.googlevideo.com rr5---sn-gvnuxaxjvh-n8vk.googlevideo.com rr10---sn-gvnuxaxjvh-304z.googlevideo.com rr12---sn-gvnuxaxjvh-bvwz.googlevideo.com rr3---sn-ug5onuxaxjvh-n8v6.googlevideo.com rr1---sn-ug5onuxaxjvh-p5ge.googlevideo.com rr1---sn-ug5onuxaxjvh-p3ul.googlevideo.com rr1---sn-u5uuxaxjvhg0-ocje.googlevideo.com"
+        local h added=0 dead_n=0 ok_n=0
+        info "Проверка GGC-кэшей (16–20 КБ / таймаут)..."
+        for h in $ggc_list; do
+          if curl -sL --connect-timeout 3 --max-time 5 --speed-time 3 --speed-limit 1 \
+             --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
+             -o /dev/null "https://${h}/" >/dev/null 2>&1; then
+            ok_n=$((ok_n + 1))
+            printf '  %s[ OK ]%s %s\n' "$GREEN" "$NC" "$h"
+          else
+            dead_n=$((dead_n + 1))
+            printf '  %s[DEAD]%s %s\n' "$RED" "$NC" "$h"
+            if ! grep -qxF "address=/${h}/" "$ggc_conf" 2>/dev/null; then
+              printf 'address=/%s/\n' "$h" >> "$ggc_conf"
+              added=$((added + 1))
+            fi
+          fi
+        done
+        info "Живых GGC: ${ok_n}, мёртвых/висящих: ${dead_n}, добавлено в NXDOMAIN: ${added}"
+        if [ "$added" -gt 0 ]; then
+          /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+          info "dnsmasq перезагружен — плеер YouTube будет переключаться с мёртвых кэшей."
+        fi
+        pause
+        ;;
+      3)
+        read_menu "Введите зависший GGC-домен (например rr3---sn-xxx.googlevideo.com): " || continue
+        local host
+        host=$(printf '%s' "$CHOICE" | tr -d ' \t\r\n' | sed -E 's#^https?://##; s#/.*##')
+        [ -z "$host" ] && continue
+        case "$host" in
+          *.googlevideo.com) ;;
+          *) warn "Домен не заканчивается на .googlevideo.com: $host"; confirm_no "Всё равно заблокировать в dnsmasq (NXDOMAIN)?" || continue ;;
+        esac
+        _yt_ensure_dnsmasq_confdir
+        if ! grep -qxF "address=/${host}/" "$ggc_conf" 2>/dev/null; then
+          printf 'address=/%s/\n' "$host" >> "$ggc_conf"
+          /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+          info "Добавлен NXDOMAIN для ${host}, dnsmasq перезагружен."
+        else
+          info "${host} уже в списке NXDOMAIN."
+        fi
+        pause
+        ;;
+      4)
+        local f_ok=0
+        for lf in /opt/zapret2/ipset/zapret-hosts-google.txt /opt/zapret2/ipset/zapret-hosts-user.txt /etc/nfqws2/lists/google.list /etc/nfqws2/lists/user.list; do
+          [ -f "$lf" ] || continue
+          if grep -qi 'googlevideo\.com' "$lf" 2>/dev/null; then
+            info "OK: googlevideo.com найден в ${lf}"
+            f_ok=1
+          fi
+        done
+        for ex in /opt/zapret2/ipset/zapret-hosts-user-exclude.txt /etc/nfqws2/lists/exclude.list; do
+          [ -f "$ex" ] || continue
+          if grep -qi 'googlevideo\.com' "$ex" 2>/dev/null; then
+            warn "ВНИМАНИЕ: googlevideo.com найден в файле исключений ${ex}!"
+          fi
+        done
+        if [ "$f_ok" -eq 0 ]; then
+          warn "googlevideo.com не найден в активных списках. Добавляю в доступный user-список..."
+          if [ -d /opt/zapret2/ipset ]; then
+            printf 'googlevideo.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /opt/zapret2/ipset/zapret-hosts-google.txt
+            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+            info "Добавлено в /opt/zapret2/ipset/zapret-hosts-google.txt"
+          elif [ -d /etc/nfqws2/lists ]; then
+            printf 'googlevideo.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /etc/nfqws2/lists/user.list
+            [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart >/dev/null 2>&1 || true
+            info "Добавлено в /etc/nfqws2/lists/user.list"
+          fi
+        fi
+        pause
+        ;;
+      5)
+        if [ -f "$ggc_conf" ]; then
+          rm -f "$ggc_conf"
+          /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+          info "Список заблокированных GGC-кэшей очищен, dnsmasq перезагружен."
+        else
+          info "Список заблокированных GGC-кэшей уже пуст."
+        fi
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
 menu_diag() {
   while :; do
     echo
@@ -3335,6 +3488,7 @@ menu_diag() {
     echo "  3) Автоподбор стратегии (YouTube, Discord, X, Meta, торренты, форумы + контрольный тест)"
     echo "  4) Автоподбор стратегии по своему домену (подбор под конкретные сайты/приложения)"
     echo "  5) Автоподбор стратегии для YouTube (веб + превью + API + googlevideo CDN)"
+    echo "  6) Fix YouTube (зависание GGC-кэшей rr*.googlevideo.com / блокировка QUIC)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3343,6 +3497,7 @@ menu_diag() {
       3) diag_auto_benchmark "full"; pause ;;
       4) diag_auto_benchmark "domain"; pause ;;
       5) diag_auto_benchmark "youtube"; pause ;;
+      6) menu_youtube_ggc_fix ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
