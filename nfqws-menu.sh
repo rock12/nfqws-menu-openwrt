@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.41-openwrt
+# Версия: 1.0.42-openwrt
 
-SCRIPT_VERSION="1.0.41-openwrt"
+SCRIPT_VERSION="1.0.42-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2896,29 +2896,128 @@ diag_quick_check() {
   _diag_probe_url "GitHub" "https://github.com" || true
 }
 
-_diag_probe_yt_ds() {
-  local ok_yt=0 ok_ds=0 code
+_diag_build_url_file() {
+  local mode="$1" out_file="$2" custom_input="${3:-}" d host
+  : > "$out_file"
+  case "$mode" in
+    youtube)
+      for d in youtu.be youtube.com i.ytimg.com i9.ytimg.com yt3.ggpht.com yt4.ggpht.com \
+               jnn-pa.googleapis.com signaler-pa.youtube.com youtubei.googleapis.com \
+               manifest.googlevideo.com yt3.googleusercontent.com redirector.googlevideo.com \
+               rr4---sn-4g5e6nze.googlevideo.com rr4---sn-5go7yner.googlevideo.com \
+               rr4---sn-q4flrnsl.googlevideo.com rr5---sn-n8v7knez.googlevideo.com \
+               rr2---sn-q4fl6ndl.googlevideo.com rr1---sn-q4fl6n6y.googlevideo.com \
+               rr1---sn-4axm-n8vs.googlevideo.com rr14---sn-n8v7kn7r.googlevideo.com; do
+        printf '%s|https://%s/\n' "$d" "$d" >> "$out_file"
+      done
+      ;;
+    domain)
+      for d in $(printf '%s' "$custom_input" | tr ',;' '  '); do
+        d=$(printf '%s' "$d" | tr -d ' \t\r\n')
+        [ -z "$d" ] && continue
+        host=$(printf '%s' "$d" | sed -E 's#^https?://##; s#/.*##')
+        [ -z "$host" ] && continue
+        printf '%s|https://%s/\n' "$host" "$host" >> "$out_file"
+      done
+      ;;
+    *)
+      cat > "$out_file" <<'EOF'
+youtube.com|https://www.youtube.com/
+googlevideo|https://redirector.googlevideo.com/
+discord.com|https://discord.com/
+x.com|https://x.com/
+instagram.com|https://instagram.com/
+facebook.com|https://facebook.com/
+rutracker.org|https://rutracker.org/
+rutor.info|https://rutor.info/
+nnmclub.to|https://nnmclub.to/
+ntc.party|https://ntc.party/
+openwrt.org|https://openwrt.org/
+downloads.openwrt.org|https://downloads.openwrt.org/
+githubusercontent.com|https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/README.md
+play.google.com|https://play.google.com/
+rutube.ru|https://rutube.ru/
+filmix.my|https://filmix.my/
+cub.red|https://cub.red/
+epidemz.net.co|https://epidemz.net.co/
+anitokyo.tv|https://anitokyo.tv/
+forum.ru-board.com|https://forum.ru-board.com/
+gosuslugi.ru|https://www.gosuslugi.ru/
+nalog.ru|https://nalog.ru/
+EOF
+      ;;
+  esac
+}
+
+_diag_check_one_url() {
+  local label="$1" url="$2" ok_file="$3" verbose="$4" ok=0
   if command -v curl >/dev/null 2>&1; then
-    code=$(curl -sI -A "Mozilla/5.0" --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://www.youtube.com" 2>/dev/null || true)
-    _http_code_ok "$code" && ok_yt=1
-    code=$(curl -sI -A "Mozilla/5.0" --connect-timeout 3 --max-time 4 -o /dev/null -w '%{http_code}' "https://discord.com" 2>/dev/null || true)
-    _http_code_ok "$code" && ok_ds=1
+    if curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
+       --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
+       -o /dev/null "$url" >/dev/null 2>&1; then
+      ok=1
+    fi
   else
-    _http_get_stdout "https://www.youtube.com" >/dev/null 2>&1 && ok_yt=1
-    _http_get_stdout "https://discord.com" >/dev/null 2>&1 && ok_ds=1
+    _http_get_stdout "$url" >/dev/null 2>&1 && ok=1
   fi
-  printf '%d %d\n' "$ok_yt" "$ok_ds"
+  if [ "$ok" -eq 1 ]; then
+    printf '1\n' >> "$ok_file"
+    [ "$verbose" -eq 1 ] && printf '  %s[ OK ]%s %s\n' "$GREEN" "$NC" "$label"
+  else
+    [ "$verbose" -eq 1 ] && printf '  %s[FAIL]%s %s\n' "$RED" "$NC" "$label"
+  fi
+}
+
+_diag_check_urls_file() {
+  local url_file="$1" verbose="${2:-0}" parallel=6 run=0
+  local ok_file="${MENU_TMPDIR}/diag_ok.$$" line label link
+  : > "$ok_file"
+  DIAG_LAST_TOTAL=$(wc -l < "$url_file" 2>/dev/null | tr -d ' ')
+  [ -z "$DIAG_LAST_TOTAL" ] && DIAG_LAST_TOTAL=0
+
+  while IFS='|' read -r label link || [ -n "$label" ]; do
+    [ -z "$label" ] || [ -z "$link" ] && continue
+    _diag_check_one_url "$label" "$link" "$ok_file" "$verbose" &
+    run=$((run + 1))
+    if [ "$run" -ge "$parallel" ]; then
+      wait
+      run=0
+    fi
+  done < "$url_file"
+  wait
+
+  DIAG_LAST_OK=$(wc -l < "$ok_file" 2>/dev/null | tr -d ' ')
+  [ -z "$DIAG_LAST_OK" ] && DIAG_LAST_OK=0
+  rm -f "$ok_file" 2>/dev/null || true
+}
+
+diag_test_current() {
+  local url_file="${MENU_TMPDIR}/diag_cur_urls.txt"
+  echo
+  printf '%s\n' "${BOLD}── Тест текущей конфигурации (полный список сайтов) ──${NC}"
+  _diag_build_url_file "full" "$url_file"
+  _diag_check_urls_file "$url_file" 1
+  printf "\n  %sИтого (общий список): %d/%d%s\n" "$BOLD" "$DIAG_LAST_OK" "$DIAG_LAST_TOTAL" "$NC"
+
+  echo
+  printf '%s\n' "${BOLD}── Тест YouTube + CDN (googlevideo) ──${NC}"
+  _diag_build_url_file "youtube" "$url_file"
+  _diag_check_urls_file "$url_file" 1
+  printf "\n  %sИтого (YouTube + CDN): %d/%d%s\n" "$BOLD" "$DIAG_LAST_OK" "$DIAG_LAST_TOTAL" "$NC"
 }
 
 _diag_bench_zapret2() {
+  local mode="${1:-full}" url_file="$2"
   command -v uci >/dev/null 2>&1 || { error "Команда uci не найдена."; return 1; }
   info "Получение списка стратегий Flowseal/zapret-discord-youtube..."
   local bat_list_file="${MENU_TMPDIR}/flowseal_bench_bats.txt"
   _zapret2_fetch_bat_list "$bat_list_file"
   [ ! -s "$bat_list_file" ] && { error "Список стратегий Flowseal пуст."; return 1; }
 
+  local total
+  total=$(wc -l < "$url_file" 2>/dev/null | tr -d ' ')
   echo
-  warn "Автоподбор по очереди адаптирует каждую стратегию Flowseal (.bat), перезапустит zapret2 и проверит YouTube + Discord."
+  warn "Автоподбор (${mode}, доменов: ${total}) по очереди адаптирует каждую стратегию Flowseal (.bat), перезапустит zapret2 и проверит доступность."
   confirm_no "Начать автоподбор для zapret2?" || return 0
 
   backup_file /etc/config/zapret2
@@ -2960,7 +3059,13 @@ _diag_bench_zapret2() {
   }
   trap '_bench_z2_trap' INT TERM HUP
 
-  local bat enc_name tmp_bat probe ok_yt ok_ds score best_score=-1 best_strat="" best_bat="" idx=0 rc=0
+  info "Контрольный тест (zapret2 остановлен)..."
+  [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 stop >/dev/null 2>&1 || true
+  _diag_check_urls_file "$url_file" 0
+  local ctrl_ok="$DIAG_LAST_OK"
+  info "Без обхода DPI: ${ctrl_ok}/${total}"
+
+  local bat enc_name tmp_bat score best_score=-1 best_strat="" best_bat="" idx=0 rc=0
   while IFS= read -r bat || [ -n "$bat" ]; do
     [ -z "$bat" ] && continue
     idx=$((idx + 1))
@@ -2983,12 +3088,16 @@ _diag_bench_zapret2() {
     fi
     sleep 2
 
-    probe=$(_diag_probe_yt_ds)
-    ok_yt=$(printf '%s' "$probe" | awk '{print $1}')
-    ok_ds=$(printf '%s' "$probe" | awk '{print $2}')
-    score=$((ok_yt + ok_ds))
-    printf "YT:%s DS:%s\n" "$ok_yt" "$ok_ds"
-    printf "%d|%s|%s|YT=%d DS=%d\n" "$score" "$bat" "$tmp_bat" "$ok_yt" "$ok_ds" >> "$res_file"
+    _diag_check_urls_file "$url_file" 0
+    score="$DIAG_LAST_OK"
+    if [ "$score" -gt "$ctrl_ok" ]; then
+      printf '%s%d/%d%s\n' "$GREEN" "$score" "$total" "$NC"
+    elif [ "$score" -eq "$ctrl_ok" ]; then
+      printf '%s%d/%d%s\n' "$YELLOW" "$score" "$total" "$NC"
+    else
+      printf '%s%d/%d%s\n' "$RED" "$score" "$total" "$NC"
+    fi
+    printf "%d|%s|%s|%d/%d\n" "$score" "$bat" "$tmp_bat" "$score" "$total" >> "$res_file"
     if [ "$score" -gt "$best_score" ]; then
       best_score="$score"
       best_strat="$bat"
@@ -2998,17 +3107,17 @@ _diag_bench_zapret2() {
 
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ]; then
-    printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (лучшая: ${best_strat}) ──${NC}"
+    printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (без обхода: ${ctrl_ok}/${total}, лучшая: ${best_strat}) ──${NC}"
   else
     printf '%s\n' "${BOLD}── Итоги автоподбора zapret2 (подходящая стратегия не найдена) ──${NC}"
   fi
   sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-34s %s\n", $2, $4}'
   echo
-  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
+  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
     _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || true
     info "Применена стратегия zapret2: ${best_strat}"
   else
-    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
+    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
     _bench_z2_restore
     info "Восстановлен исходный конфиг zapret2."
   fi
@@ -3016,6 +3125,19 @@ _diag_bench_zapret2() {
 }
 
 diag_auto_benchmark() {
+  local mode="${1:-full}" custom_input=""
+  local url_file="${MENU_TMPDIR}/diag_bench_urls.txt"
+  if [ "$mode" = "domain" ]; then
+    read_menu "Введите один или несколько доменов через пробел (например: x.com rutracker.org): " || return 0
+    custom_input="$CHOICE"
+    [ -z "$custom_input" ] && return 0
+  fi
+  _diag_build_url_file "$mode" "$url_file" "$custom_input"
+  if [ ! -s "$url_file" ]; then
+    warn "Список доменов для теста пуст."
+    return 1
+  fi
+
   refresh_nfqws_flags
   local has_nfqws=0 has_z2=0
   [ "$HAS_NFQWS1" -eq 1 ] || [ "$HAS_NFQWS2" -eq 1 ] && has_nfqws=1
@@ -3025,7 +3147,7 @@ diag_auto_benchmark() {
     error "Не установлены ни nfqws/nfqws2, ни zapret2."
     return 1
   elif [ "$has_nfqws" -eq 0 ] && [ "$has_z2" -eq 1 ]; then
-    _diag_bench_zapret2
+    _diag_bench_zapret2 "$mode" "$url_file"
     return $?
   elif [ "$has_nfqws" -eq 1 ] && [ "$has_z2" -eq 1 ]; then
     echo
@@ -3036,7 +3158,7 @@ diag_auto_benchmark() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1) ;;
-      2) _diag_bench_zapret2; return $? ;;
+      2) _diag_bench_zapret2 "$mode" "$url_file"; return $? ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; return 1 ;;
     esac
@@ -3054,8 +3176,10 @@ diag_auto_benchmark() {
   list=$(list_strategies "$ver")
   [ -z "$list" ] && { error "Список стратегий пуст."; return 1; }
 
+  local total
+  total=$(wc -l < "$url_file" 2>/dev/null | tr -d ' ')
   echo
-  warn "Автоподбор по очереди применит каждую стратегию, перезапустит nfqws${ver} и проверит YouTube + Discord."
+  warn "Автоподбор (${mode}, доменов: ${total}) по очереди применит каждую стратегию, перезапустит nfqws${ver} и проверит доступность."
   confirm_no "Начать автоподбор?" || return 0
 
   backup_file "$conf"
@@ -3077,7 +3201,13 @@ diag_auto_benchmark() {
   }
   trap '_bench_restore_trap' INT TERM HUP
 
-  local probe ok_yt ok_ds score best_score=-1 best_strat="" ipv6_val=0
+  info "Контрольный тест (nfqws${ver} остановлен)..."
+  [ -x "$init_s" ] && "$init_s" stop >/dev/null 2>&1 || true
+  _diag_check_urls_file "$url_file" 0
+  local ctrl_ok="$DIAG_LAST_OK"
+  info "Без обхода DPI: ${ctrl_ok}/${total}"
+
+  local score best_score=-1 best_strat="" ipv6_val=0
   if [ -n "$old_isp" ] && iface_has_global_ipv6 "$old_isp"; then
     ipv6_val=1
   fi
@@ -3100,12 +3230,16 @@ diag_auto_benchmark() {
     service_restart "$init_s"
     sleep 2
 
-    probe=$(_diag_probe_yt_ds)
-    ok_yt=$(printf '%s' "$probe" | awk '{print $1}')
-    ok_ds=$(printf '%s' "$probe" | awk '{print $2}')
-    score=$((ok_yt + ok_ds))
-    printf "YT:%s DS:%s\n" "$ok_yt" "$ok_ds"
-    printf "%d|%s|YT=%d DS=%d\n" "$score" "$s" "$ok_yt" "$ok_ds" >> "$res_file"
+    _diag_check_urls_file "$url_file" 0
+    score="$DIAG_LAST_OK"
+    if [ "$score" -gt "$ctrl_ok" ]; then
+      printf '%s%d/%d%s\n' "$GREEN" "$score" "$total" "$NC"
+    elif [ "$score" -eq "$ctrl_ok" ]; then
+      printf '%s%d/%d%s\n' "$YELLOW" "$score" "$total" "$NC"
+    else
+      printf '%s%d/%d%s\n' "$RED" "$score" "$total" "$NC"
+    fi
+    printf "%d|%s|%d/%d\n" "$score" "$s" "$score" "$total" >> "$res_file"
     if [ "$score" -gt "$best_score" ]; then
       best_score="$score"
       best_strat="$s"
@@ -3115,13 +3249,13 @@ diag_auto_benchmark() {
 
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ]; then
-    printf '%s\n' "${BOLD}── Итоги автоподбора (лучшая: ${best_strat}) ──${NC}"
+    printf '%s\n' "${BOLD}── Итоги автоподбора (без обхода: ${ctrl_ok}/${total}, лучшая: ${best_strat}) ──${NC}"
   else
     printf '%s\n' "${BOLD}── Итоги автоподбора (подходящая стратегия не найдена) ──${NC}"
   fi
   sort -t'|' -k1,1nr "$res_file" | head -n 10 | awk -F'|' '{printf "  %-28s %s\n", $2, $3}'
   echo
-  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat})?"; then
+  if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
     cp -f "$best_conf" "$conf"
     fix_isp_interface "$conf" "$old_isp"
     if [ "$had_rkn" -eq 1 ]; then
@@ -3139,12 +3273,12 @@ diag_auto_benchmark() {
     service_restart "$init_s"
     info "Применена стратегия: ${best_strat}"
   elif [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ]; then
-    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
+    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
     cp -f "$orig_bak" "$conf"
     service_restart "$init_s"
     info "Восстановлен исходный конфиг."
   elif [ "$orig_existed" -eq 0 ] && [ -n "$conf" ]; then
-    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку (YT=0, DS=0)."
+    [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
     rm -f "$conf" 2>/dev/null || true
     service_restart "$init_s"
     info "Удалён временный конфиг."
@@ -3157,14 +3291,20 @@ menu_diag() {
     echo
     printf '%s\n' "${BOLD}── ${LBL_M13} ──${NC}"
     echo "  1) Быстрая проверка сайтов и служб (nfqws / zapret2 / DoH)"
-    echo "  2) Автоподбор стратегии (бенчмарк nfqws / zapret2)"
+    echo "  2) Тест текущей стратегии (полный список + YouTube CDN)"
+    echo "  3) Автоподбор стратегии (полный список сайтов + контрольный тест)"
+    echo "  4) Автоподбор стратегии по своему домену (x.com, rutracker.org ...)"
+    echo "  5) Автоподбор стратегии для YouTube (YouTube + googlevideo CDN)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1) diag_quick_check; pause ;;
-      2) diag_auto_benchmark; pause ;;
+      2) diag_test_current; pause ;;
+      3) diag_auto_benchmark "full"; pause ;;
+      4) diag_auto_benchmark "domain"; pause ;;
+      5) diag_auto_benchmark "youtube"; pause ;;
       0|00|"") return 0 ;;
-      *) warn "Неверный выбор." ;;
+      *) warn "Неверный выбор."; pause ;;
     esac
   done
 }
