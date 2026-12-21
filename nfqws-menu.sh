@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.46-openwrt
+# Версия: 1.0.47-openwrt
 
-SCRIPT_VERSION="1.0.46-openwrt"
+SCRIPT_VERSION="1.0.47-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3509,6 +3509,8 @@ menu_youtube_ggc_fix() {
     echo "  7) Профиль YouTube без fake (multidisorder + drop QUIC)"
     echo "  8) Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder)"
     echo "  9) Отключить кастомный профиль YouTube (откат)"
+    echo " 10) Подобрать живой IP для превью (i.ytimg.com → /etc/hosts)"
+    echo " 11) Удалить пин превью (i.ytimg.com) из /etc/hosts"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3652,6 +3654,75 @@ EOF
       9)
         _yt_apply_custom_profile "off" >/dev/null 2>&1 || true
         info "Кастомный профиль YouTube отключён."
+        pause
+        ;;
+      10)
+        command -v curl >/dev/null 2>&1 || { error "Требуется curl."; pause; continue; }
+        info "Поиск IPv4-адресов для i.ytimg.com (nslookup + DoH)..."
+        local ips_raw="${MENU_TMPDIR}/ytimg_ips.txt" best_ip="" best_t="999999" ip res code t
+        : > "$ips_raw"
+        {
+          nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
+          nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
+          nslookup i.ytimg.com 2>/dev/null || true
+          curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null || true
+        } | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '^(127\.|0\.|1\.1\.1\.1$|8\.8\.8\.8$|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
+        if [ ! -s "$ips_raw" ]; then
+          error "Не удалось получить IPv4-адреса для i.ytimg.com."
+          pause
+          continue
+        fi
+        info "Проверка кандидатов по HTTPS + SNI (i.ytimg.com)..."
+        while IFS= read -r ip || [ -n "$ip" ]; do
+          [ -z "$ip" ] && continue
+          res=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+            --connect-timeout 3 --max-time 6 \
+            --resolve "i.ytimg.com:443:${ip}" "https://i.ytimg.com/" 2>/dev/null || true)
+          code="${res%% *}"
+          t="${res##* }"
+          case "$code" in
+            2??|3??|401|403|404)
+              printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$ip" "$code" "$t"
+              if awk -v a="$t" -v b="$best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+                best_t="$t"
+                best_ip="$ip"
+              fi
+              ;;
+            *)
+              printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$ip" "${code:-000}"
+              ;;
+          esac
+        done < "$ips_raw"
+        if [ -z "$best_ip" ]; then
+          warn "Живые IP для i.ytimg.com не найдены."
+          pause
+          continue
+        fi
+        info "Лучший живой IP: ${best_ip} (${best_t}s)"
+        if confirm_yes "Закрепить ${best_ip} для i.ytimg.com (и i1..i9) в /etc/hosts?"; then
+          backup_file /etc/hosts
+          if grep -q '# BEGIN nfqws-menu ytimg' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu ytimg' /etc/hosts 2>/dev/null; then
+            sed -i '/# BEGIN nfqws-menu ytimg/,/# END nfqws-menu ytimg/d' /etc/hosts 2>/dev/null || true
+          fi
+          {
+            echo "# BEGIN nfqws-menu ytimg"
+            echo "${best_ip} i.ytimg.com i1.ytimg.com i2.ytimg.com i3.ytimg.com i4.ytimg.com i5.ytimg.com i6.ytimg.com i7.ytimg.com i8.ytimg.com i9.ytimg.com"
+            echo "# END nfqws-menu ytimg"
+          } >> /etc/hosts
+          /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+          info "/etc/hosts обновлён, dnsmasq перезагружен!"
+        fi
+        pause
+        ;;
+      11)
+        if grep -q '# BEGIN nfqws-menu ytimg' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu ytimg' /etc/hosts 2>/dev/null; then
+          backup_file /etc/hosts
+          sed -i '/# BEGIN nfqws-menu ytimg/,/# END nfqws-menu ytimg/d' /etc/hosts 2>/dev/null || true
+          /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+          info "Пин превью (i.ytimg.com) удалён из /etc/hosts."
+        else
+          info "Пин превью в /etc/hosts не найден."
+        fi
         pause
         ;;
       0|00|"") return 0 ;;
