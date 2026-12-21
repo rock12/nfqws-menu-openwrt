@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.49-openwrt
+# Версия: 1.0.50-openwrt
 
-SCRIPT_VERSION="1.0.49-openwrt"
+SCRIPT_VERSION="1.0.50-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3762,7 +3762,6 @@ menu_diag() {
     echo "  3) Автоподбор стратегии (YouTube, Discord, X, Meta, торренты, форумы + контрольный тест)"
     echo "  4) Автоподбор стратегии по своему домену (подбор под конкретные сайты/приложения)"
     echo "  5) Автоподбор стратегии для YouTube (веб + превью + API + googlevideo CDN)"
-    echo "  6) Fix YouTube (зависание GGC-кэшей rr*.googlevideo.com / блокировка QUIC)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3771,7 +3770,6 @@ menu_diag() {
       3) diag_auto_benchmark "full"; pause ;;
       4) diag_auto_benchmark "domain"; pause ;;
       5) diag_auto_benchmark "youtube"; pause ;;
-      6) menu_youtube_ggc_fix ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
@@ -5182,22 +5180,39 @@ draw_menu() {
   fi
 
   show_installed
-  printf '%s\n' "${YELLOW}[::]  NFQWS / NFQWS2${NC}"
-  printf "      1.  %s\n" "$LBL_M1"
-  printf "      2.  %s\n" "$LBL_M2"
-  printf "      3.  %s\n" "$LBL_M3"
-  printf "      4.  %s\n" "$LBL_M4"
-  printf "      5.  %s\n" "$LBL_M5"
-  printf "      6.  %s\n" "$LBL_M6"
-  printf "      7.  %s\n" "$LBL_M7"
-  printf "      8.  %s\n" "$LBL_M10"
-  printf "      9.  %s\n" "$LBL_M13"
-  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_Z2}${NC}"
-  printf "      10. %s\n" "$LBL_M14"
-  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_UTILS}${NC}"
-  printf "      11. %-22s  12. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
-  printf "      13. %-22s  14. %s\n" "dpi-detector" "AmneziaWG"
-  printf "      15. %-22s  16. %s\n" "Fix подписи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
+  if [ "$UI_LANG" = "en" ]; then
+    printf '%s\n' "${YELLOW}[::]  INSTALL & SYSTEM${NC}"
+    printf "      1.  Install NFQWS / NFQWS2 / Web / DoH\n"
+    printf "      2.  zapret2 + LuCI & Flowseal strategies\n"
+    printf "      3.  %-22s  4.  %s\n" "apk signature fix (OWrt25)" "OpenWrt mirrors (opkg/apk)"
+    printf '%s\n' "${YELLOW}[::]  STRATEGIES, LISTS & YOUTUBE${NC}"
+    printf "      5.  Select strategy (nfqws / nfqws2)\n"
+    printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / No-Fake)\n"
+    printf "      7.  %-22s  8.  %s\n" "Game Filter (1024-65535)" "Update IPSet List"
+    printf "      9.  %-22s  10. %s\n" "Download rkn.list (125k+)" "DoT/DoH bypass"
+    printf "      11. %-22s  12. %s\n" "Change fake:blob" "Update hosts (+ YT thumbs)"
+    printf '%s\n' "${YELLOW}[::]  CHECK & BENCHMARK${NC}"
+    printf "      13. Check sites, YouTube CDN & auto-benchmark\n"
+    printf '%s\n' "${YELLOW}[::]  UTILITIES${NC}"
+    printf "      14. %-22s  15. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
+    printf "      16. %-22s  17. %s\n" "dpi-detector" "AmneziaWG"
+  else
+    printf '%s\n' "${YELLOW}[::]  УСТАНОВКА И СИСТЕМА${NC}"
+    printf "      1.  Установка NFQWS / NFQWS2 / Web / DoH\n"
+    printf "      2.  zapret2 + LuCI и стратегии Flowseal\n"
+    printf "      3.  %-22s  4.  %s\n" "Fix подписи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
+    printf '%s\n' "${YELLOW}[::]  СТРАТЕГИИ, СПИСКИ И YOUTUBE${NC}"
+    printf "      5.  Выбор стратегии (nfqws / nfqws2)\n"
+    printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)\n"
+    printf "      7.  %-22s  8.  %s\n" "Game Filter (1024-65535)" "Обновить IPSet List"
+    printf "      9.  %-22s  10. %s\n" "Загрузить rkn.list (125k+)" "Обход блокировки DoT/DoH"
+    printf "      11. %-22s  12. %s\n" "Смена активных fake:blob" "Обновление hosts (+ превью YT)"
+    printf '%s\n' "${YELLOW}[::]  ПРОВЕРКА И АВТОПОДБОР${NC}"
+    printf "      13. Тест сайтов, YouTube CDN и автоподбор стратегий\n"
+    printf '%s\n' "${YELLOW}[::]  УТИЛИТЫ${NC}"
+    printf "      14. %-22s  15. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
+    printf "      16. %-22s  17. %s\n" "dpi-detector" "AmneziaWG"
+  fi
   printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
   printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
@@ -5242,23 +5257,24 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
 Использование: menu [команда]
 
 Команды:
-  1, nfqws       Установка NFQWS / NFQWS2 / Web
+  1, nfqws       Установка NFQWS / NFQWS2 / Web / DoH
+  2, z2, zapret2 Меню zapret2 + LuCI и стратегии Flowseal
+  3, apk-fix     Fix подписи apk для OpenWrt 25.xx (CLI + LuCI)
+  4, mirrors     Смена зеркал репозиториев OpenWrt (opkg / apk)
+  5, strategy    Выбор стратегии (nfqws / nfqws2)
+  6, yt, youtube Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)
+  7, game        Игровая стратегия (Game Filter)
+  8, ipset       Обновить IPSet List
+  9, rkn         Загрузить rkn.list
+  10, doh        Обход блокировки DoT/DoH
+  11, blob       Смена активных fake:blob
+  12, hosts      Обновление /etc/hosts (+ превью YouTube)
+  13, diag       Проверка сайтов и автоподбор стратегии (алиас: test)
+  14, warpscout  Запуск warpscout (алиас: warp)
+  15, tgws       Запуск TG WS Proxy (алиас: tg)
+  16, dpi        Запуск dpi-detector (алиас: dpi-detector)
+  17, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
   hdp, doh-proxy Настройка DNS over HTTPS (https-dns-proxy)
-  2, strategy    Выбор стратегии
-  3, ipset       Обновить IPSet List
-  4, rkn         Загрузить rkn.list
-  5, doh         Обход блокировки DoT/DoH
-  6, blob        Смена активных fake:blob
-  7, hosts       Обновление /etc/hosts
-  8, game        Игровая стратегия (Game Filter)
-  9, diag        Проверка и автоподбор стратегии (алиас: test)
-  10, zapret2    Меню zapret2 + LuCI и стратегии Flowseal (алиас: z2)
-  11, warpscout  Запуск warpscout (алиас: warp)
-  12, tgws       Запуск TG WS Proxy (алиас: tg)
-  13, dpi        Запуск dpi-detector (алиас: dpi-detector)
-  14, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
-  15, apk-fix    Fix подписи apk для OpenWrt 25.xx (CLI + LuCI)
-  16, mirrors    Смена зеркал репозиториев OpenWrt (opkg / apk)
   S              Сервисные утилиты
   u, U           Обновить пакеты
   77             Смена языка интерфейса (RU / EN)
@@ -5271,22 +5287,23 @@ EOF
 dispatch_choice() {
   case "$1" in
     1|nfqws)             menu_install_nfqws ;;
+    2|z2|zapret2)        menu_zapret2 ;;
+    3|apk-fix|sigfix)    menu_apk_sig_fix ;;
+    4|mirrors|mirror)    menu_openwrt_mirrors ;;
+    5|strategy)          menu_strategies ;;
+    6|yt|youtube)        menu_youtube_ggc_fix ;;
+    7|game|gamefilter)   menu_gamefilter ;;
+    8|ipset)             menu_ipset ;;
+    9|rkn)               menu_rkn ;;
+    10|doh)              menu_doh_bypass ;;
+    11|blob)             menu_blobs ;;
+    12|hosts)            menu_hosts ;;
+    13|diag|test)        menu_diag ;;
+    14|warpscout|warp)   run_warpscout ;;
+    15|tgws|tg)          run_tgws ;;
+    16|dpi|dpi-detector) run_dpi_detector ;;
+    17|awg)              run_awg_install ;;
     hdp|doh-proxy)       menu_doh_proxy ;;
-    2|strategy)          menu_strategies ;;
-    3|ipset)             menu_ipset ;;
-    4|rkn)               menu_rkn ;;
-    5|doh)               menu_doh_bypass ;;
-    6|blob)              menu_blobs ;;
-    7|hosts)             menu_hosts ;;
-    8|game|gamefilter)   menu_gamefilter ;;
-    9|diag|test)         menu_diag ;;
-    10|z2|zapret2)       menu_zapret2 ;;
-    11|warpscout|warp)   run_warpscout ;;
-    12|tgws|tg)          run_tgws ;;
-    13|dpi|dpi-detector) run_dpi_detector ;;
-    14|awg)              run_awg_install ;;
-    15|apk-fix|sigfix)   menu_apk_sig_fix ;;
-    16|mirrors|mirror)   menu_openwrt_mirrors ;;
     S|s)             menu_service ;;
     77)              menu_change_language ;;
     88)              menu_remove ;;
@@ -5318,7 +5335,7 @@ while :; do
   rc=$?
   [ "$rc" -eq 2 ] && break
   case "$main_choice" in
-    1|9|10|11|12|13|15|16|S|s|77|nfqws|hdp|doh-proxy|z2|zapret2|warpscout|warp|tgws|tg|dpi|dpi-detector|apk-fix|sigfix|mirrors|mirror|diag|test) ;;
+    1|2|3|4|6|7|8|10|11|12|13|14|15|16|S|s|77|88|99|nfqws|hdp|doh-proxy|z2|zapret2|apk-fix|sigfix|mirrors|mirror|yt|youtube|game|gamefilter|ipset|doh|blob|hosts|diag|test|warpscout|warp|tgws|tg|dpi|dpi-detector) ;;
     *) pause ;;
   esac
 done
