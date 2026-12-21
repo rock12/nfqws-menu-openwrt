@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.40-openwrt
+# Версия: 1.0.41-openwrt
 
-SCRIPT_VERSION="1.0.40-openwrt"
+SCRIPT_VERSION="1.0.41-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4444,8 +4444,13 @@ menu_update_self() {
           continue
         fi
         tmp_self="${MENU_TMPDIR}/nfqws-menu.new.sh"
+        local upd_url="$SELF_UPDATE_URL"
+        case "$upd_url" in
+          *\?*) upd_url="${upd_url}&t=$(date +%s)" ;;
+          *)    upd_url="${upd_url}?t=$(date +%s)" ;;
+        esac
         info "Скачивание ${SELF_UPDATE_URL}..."
-        if ! download_file "$SELF_UPDATE_URL" "$tmp_self"; then
+        if ! download_file "$upd_url" "$tmp_self"; then
           error "Не удалось скачать обновление."
           pause
           continue
