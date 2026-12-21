@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.37-openwrt
+# Версия: 1.0.38-openwrt
 
-SCRIPT_VERSION="1.0.37-openwrt"
+SCRIPT_VERSION="1.0.38-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4190,6 +4190,80 @@ menu_clear_logs() {
   fi
 }
 
+menu_openwrt_mirrors() {
+  local feed_files="" f cur_url="" new_url="" esc_cur
+  if [ "$PKG_MGR" = "apk" ]; then
+    for f in /etc/apk/repositories.d/distfeeds.list /etc/apk/repositories; do
+      [ -f "$f" ] && grep -qE 'https?://[^[:space:]]+/(releases|snapshots)' "$f" 2>/dev/null && feed_files="${feed_files} ${f}"
+    done
+  else
+    for f in /etc/opkg/distfeeds.conf; do
+      [ -f "$f" ] && grep -qE 'https?://[^[:space:]]+/(releases|snapshots)' "$f" 2>/dev/null && feed_files="${feed_files} ${f}"
+    done
+  fi
+  feed_files=$(printf '%s' "$feed_files" | sed 's/^ //')
+  if [ -z "$feed_files" ]; then
+    error "Файлы официальных репозиториев OpenWrt (distfeeds) не найдены."
+    return 1
+  fi
+
+  while :; do
+    cur_url=""
+    for f in $feed_files; do
+      cur_url=$(sed -nE 's|.*(https?://[^[:space:]]+)/(releases\|snapshots).*|\1|p' "$f" 2>/dev/null | head -1)
+      [ -n "$cur_url" ] && break
+    done
+    echo
+    printf '%s\n' "${BOLD}── Смена зеркал репозиториев OpenWrt (${PKG_MGR}) ──${NC}"
+    printf "  Текущее зеркало: %s\n\n" "${CYAN}${cur_url:-не определено}${NC}"
+    echo "  1) https://downloads.openwrt.org              (Официальный)"
+    echo "  2) https://mirror.ps.kz/openwrt               (Казахстан, PS.kz)"
+    echo "  3) https://ftp.gwdg.de/pub/linux/openwrt      (Германия, GWDG)"
+    echo "  4) https://mirrors.tuna.tsinghua.edu.cn/openwrt (Китай, TUNA)"
+    echo "  5) https://mirrors.aliyun.com/openwrt         (Китай, Aliyun)"
+    echo "  6) https://mirrors.bfsu.edu.cn/openwrt        (Китай, BFSU)"
+    echo "  7) https://mirror.sjtu.edu.cn/openwrt         (Китай, SJTU)"
+    echo "  8) Ввести свой URL зеркала"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1) new_url="https://downloads.openwrt.org" ;;
+      2) new_url="https://mirror.ps.kz/openwrt" ;;
+      3) new_url="https://ftp.gwdg.de/pub/linux/openwrt" ;;
+      4) new_url="https://mirrors.tuna.tsinghua.edu.cn/openwrt" ;;
+      5) new_url="https://mirrors.aliyun.com/openwrt" ;;
+      6) new_url="https://mirrors.bfsu.edu.cn/openwrt" ;;
+      7) new_url="https://mirror.sjtu.edu.cn/openwrt" ;;
+      8)
+        read_menu "Введите базовый URL (до /releases или /snapshots): " || return 0
+        new_url=$(printf '%s' "$CHOICE" | sed 's|/*$||')
+        case "$new_url" in
+          http://*|https://*) ;;
+          "") continue ;;
+          *) error "URL должен начинаться с http:// или https://"; pause; continue ;;
+        esac
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause; continue ;;
+    esac
+
+    [ -z "$cur_url" ] && { error "Не удалось определить текущий URL в ${feed_files}."; pause; continue; }
+    esc_cur=$(printf '%s' "$cur_url" | sed 's/[.[\\*^$|]/\\&/g')
+    for f in $feed_files; do
+      backup_file "$f"
+      sed -i "s|${esc_cur}|${new_url}|g" "$f"
+    done
+    info "Зеркало изменено: ${cur_url} → ${new_url}"
+    info "Проверка и обновление индекса пакетов..."
+    if pkg_update; then
+      info "Индекс пакетов с нового зеркала успешно обновлён!"
+    else
+      warn "Не удалось обновить индекс с ${new_url} — попробуйте другое зеркало или верните официальное (пункт 1)."
+    fi
+    pause
+  done
+}
+
 menu_service() {
   local fo_lbl avail_mb p
   while :; do
@@ -4209,6 +4283,7 @@ menu_service() {
     echo "  6) Создать бэкап всех конфигов (tar.gz)"
     echo "  7) Восстановить конфиги из бэкапа (tar.gz)"
     echo "  8) Очистить логи в RAM (/var/log/nfqws*.log)"
+    echo "  9) Смена зеркал репозиториев OpenWrt"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -4249,6 +4324,7 @@ menu_service() {
       6) menu_backup_all ;;
       7) menu_restore_all ;;
       8) menu_clear_logs ;;
+      9) menu_openwrt_mirrors ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор." ;;
     esac
