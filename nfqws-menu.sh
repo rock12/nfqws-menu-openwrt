@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.45-openwrt
+# Версия: 1.0.46-openwrt
 
-SCRIPT_VERSION="1.0.45-openwrt"
+SCRIPT_VERSION="1.0.46-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -762,13 +762,23 @@ install_deps() {
 setup_nfqws_openwrt_repo() {
   local pkg="$1"
   local base_url="https://nfqws.github.io/${pkg}/openwrt"
+  local mirror_url=""
+  case "$pkg" in
+    nfqws-keenetic)     mirror_url="https://sw.ext.io/nfqws/openwrt" ;;
+    nfqws-keenetic-web) mirror_url="https://sw.ext.io/nfqws-web/openwrt" ;;
+  esac
 
   if [ "$PKG_MGR" = "opkg" ]; then
     local pub_tmp="${MENU_TMPDIR}/${pkg}.pub"
     info "Добавление ключа и репозитория opkg для ${pkg}..."
     if ! download_file "${base_url}/${pkg}.pub" "$pub_tmp"; then
-      error "Не удалось скачать ключ ${base_url}/${pkg}.pub"
-      return 1
+      if [ -n "$mirror_url" ] && download_file "${mirror_url}/${pkg}.pub" "$pub_tmp"; then
+        base_url="$mirror_url"
+        info "Используется зеркало: ${base_url}"
+      else
+        error "Не удалось скачать ключ ${base_url}/${pkg}.pub"
+        return 1
+      fi
     fi
     if command -v opkg-key >/dev/null 2>&1; then
       opkg-key add "$pub_tmp" || { rm -f "$pub_tmp" 2>/dev/null || true; error "Ошибка opkg-key add"; return 1; }
@@ -796,8 +806,13 @@ setup_nfqws_openwrt_repo() {
     info "Добавление ключа и репозитория apk для ${pkg}..."
     mkdir -p /etc/apk/keys /etc/apk/repositories.d
     if ! download_file "${base_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
-      error "Не удалось скачать ключ ${base_url}/${pkg}.pem"
-      return 1
+      if [ -n "$mirror_url" ] && download_file "${mirror_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
+        base_url="$mirror_url"
+        info "Используется зеркало: ${base_url}"
+      else
+        error "Не удалось скачать ключ ${base_url}/${pkg}.pem"
+        return 1
+      fi
     fi
     echo "${base_url}/packages.adb" > "/etc/apk/repositories.d/${pkg}.list"
     pkg_update || return 1
@@ -3400,6 +3415,22 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 EOF
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
+    elif [ "$mode" = "wssize" ]; then
+      [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
+      cat >> "$n2_conf" <<'EOF'
+# BEGIN nfqws-menu YT-Fix
+# YT-Fix: wssize
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--filter-tcp=443 --filter-l7=tls
+--hostlist-domains=googlevideo.com,gvt1.com
+--lua-desync=wssize:wsize=1:scale=6
+--payload=tls_client_hello
+--lua-desync=multidisorder:pos=midsld"
+# END nfqws-menu YT-Fix
+EOF
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
     else
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
@@ -3429,6 +3460,8 @@ EOF
       fi
       if [ "$mode" = "circular" ]; then
         block="--new --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --filter-tcp=443 --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
+      elif [ "$mode" = "wssize" ]; then
+        block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
       else
         block="--new --filter-udp=443 --filter-l7=quic --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com --payload=quic_initial --lua-desync=drop:dir=out --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1"
       fi
@@ -3457,6 +3490,8 @@ menu_youtube_ggc_fix() {
       yt_prof="${GREEN}Circular (hostfakesplit x6)${NC}"
     elif grep -q '# YT-Fix: nofake' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "nofake" ]; then
       yt_prof="${GREEN}Без fake (multidisorder + drop QUIC)${NC}"
+    elif grep -q '# YT-Fix: wssize' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "wssize" ]; then
+      yt_prof="${GREEN}WSSize (wsize=1:scale=6 + multidisorder)${NC}"
     fi
 
     echo
@@ -3472,7 +3507,8 @@ menu_youtube_ggc_fix() {
     echo "  5) Очистить заблокированные GGC-кэши (сбросить NXDOMAIN)"
     echo "  6) Профиль YouTube Circular (авторотация hostfakesplit для googlevideo/gvt1)"
     echo "  7) Профиль YouTube без fake (multidisorder + drop QUIC)"
-    echo "  8) Отключить кастомный профиль YouTube (откат)"
+    echo "  8) Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder)"
+    echo "  9) Отключить кастомный профиль YouTube (откат)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3606,6 +3642,14 @@ EOF
         pause
         ;;
       8)
+        if _yt_apply_custom_profile "wssize"; then
+          info "Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder) применён!"
+        else
+          warn "Не найден установленный nfqws2-keenetic или zapret2."
+        fi
+        pause
+        ;;
+      9)
         _yt_apply_custom_profile "off" >/dev/null 2>&1 || true
         info "Кастомный профиль YouTube отключён."
         pause
