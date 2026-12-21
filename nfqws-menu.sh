@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.51-openwrt
+# Версия: 1.0.52-openwrt
 
-SCRIPT_VERSION="1.0.51-openwrt"
+SCRIPT_VERSION="1.0.52-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -77,8 +77,18 @@ _cleanup_stale_tmp() {
     rm -rf "$d" 2>/dev/null || true
   done
 }
+_DIAG_BG_PIDS=""
+_diag_kill_bg() {
+  local p
+  [ -n "${_DIAG_BG_PIDS:-}" ] || return 0
+  for p in $_DIAG_BG_PIDS; do
+    kill "$p" 2>/dev/null || true
+  done
+  _DIAG_BG_PIDS=""
+}
 _on_signal() {
   trap - INT TERM HUP
+  _diag_kill_bg
   exit 130
 }
 trap '_cleanup_tmpdir' EXIT
@@ -615,8 +625,12 @@ ensure_blobs_sha256sums() {
   if [ -f "$BLOBS_SUMS_CACHE" ] && [ -s "$BLOBS_SUMS_CACHE" ]; then
     now=$(date +%s 2>/dev/null || echo 0)
     mtime=$(date -r "$BLOBS_SUMS_CACHE" +%s 2>/dev/null || echo 0)
-    age=$((now - mtime))
-    [ "$age" -lt 3600 ] && return 0
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+    if [ "$now" -gt 0 ] && [ "$mtime" -gt 0 ]; then
+      age=$((now - mtime))
+      [ "$age" -ge 0 ] && [ "$age" -lt 3600 ] && return 0
+    fi
   fi
   download_file "${RAW_BASE}/strategies/blobs/SHA256SUMS" "$BLOBS_SUMS_CACHE"
 }
@@ -1538,6 +1552,7 @@ _zapret2_apply_flowseal_bat() {
   uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$udp_ports"
   uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
   uci commit zapret2
+  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
 
   if [ -x /etc/init.d/zapret2 ]; then
     /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
@@ -1858,8 +1873,12 @@ ensure_repo_sha256sums() {
   if [ -f "$REPO_SHA256SUMS_CACHE" ] && [ -s "$REPO_SHA256SUMS_CACHE" ]; then
     now=$(date +%s 2>/dev/null || echo 0)
     mtime=$(date -r "$REPO_SHA256SUMS_CACHE" +%s 2>/dev/null || echo 0)
-    age=$((now - mtime))
-    [ "$age" -lt 3600 ] && return 0
+    case "$now" in ''|*[!0-9]*) now=0 ;; esac
+    case "$mtime" in ''|*[!0-9]*) mtime=0 ;; esac
+    if [ "$now" -gt 0 ] && [ "$mtime" -gt 0 ]; then
+      age=$((now - mtime))
+      [ "$age" -ge 0 ] && [ "$age" -lt 3600 ] && return 0
+    fi
   fi
   download_file "${RAW_BASE}/SHA256SUMS" "$REPO_SHA256SUMS_CACHE"
 }
@@ -2369,6 +2388,13 @@ menu_rkn() {
 # ---------------------------------------------------------------------------
 # 5. Обход блокировки DoT/DoH в конфиге NFQWS
 # ---------------------------------------------------------------------------
+_ensure_trailing_newline() {
+  local f="$1" last_ch
+  [ -s "$f" ] || return 0
+  last_ch=$(tail -c 1 "$f" 2>/dev/null | tr '\n' 'N')
+  [ "$last_ch" = "N" ] || printf '\n' >> "$f"
+}
+
 _trim_trailing_blank_lines() {
   local f="$1" tmp="${MENU_TMPDIR}/trim.$$"
   [ -f "$f" ] || return 0
@@ -2381,7 +2407,7 @@ menu_doh_bypass() {
   local ver="$NFQWS_VER" conf init_s filt_name tmp_f
   conf=$(nfqws_conf_path "$ver")
   init_s=$(nfqws_init_path "$ver")
-  [ -f "$conf" ] || { error "Конфиг $conf не найден."; return 1; }
+  [ -f "$conf" ] || { error "Конфиг $conf не найден."; [ "${CLI_MODE:-0}" -eq 0 ] && pause; return 1; }
 
   filt_name="dns_filter_nfqws${ver}"
   tmp_f="${MENU_TMPDIR}/${filt_name}"
@@ -2443,9 +2469,9 @@ menu_blobs() {
   conf=$(nfqws_conf_path "$ver")
   init_s=$(nfqws_init_path "$ver")
   bdir=$(nfqws_blobs_dir "$ver")
-  [ -f "$conf" ] || { error "Конфиг $conf не найден."; return 1; }
+  [ -f "$conf" ] || { error "Конфиг $conf не найден."; [ "${CLI_MODE:-0}" -eq 0 ] && pause; return 1; }
 
-  ensure_blobs_sha256sums || { error "Не удалось загрузить SHA256SUMS для blobs."; return 1; }
+  ensure_blobs_sha256sums || { error "Не удалось загрузить SHA256SUMS для blobs."; [ "${CLI_MODE:-0}" -eq 0 ] && pause; return 1; }
 
   while :; do
     # Находим текущие .bin в конфиге
@@ -2453,6 +2479,7 @@ menu_blobs() {
     cur_bins=$(grep -oE '/etc/nfqws2?/[^"[:space:]]+\.bin' "$conf" 2>/dev/null | sort -u)
     if [ -z "$cur_bins" ]; then
       warn "В конфиге $conf не найдены ссылки на .bin blobs."
+      [ "${CLI_MODE:-0}" -eq 0 ] && pause
       return 0
     fi
 
@@ -2517,9 +2544,10 @@ menu_blobs() {
     fi
 
     backup_file "$conf"
-    local esc_target
+    local esc_target esc_new
     esc_target=$(printf '%s' "$target_path" | sed 's/[.[\\*^$|]/\\&/g')
-    sed -i "s|${esc_target}|${new_path}|g" "$conf"
+    esc_new=$(printf '%s' "$new_path" | sed 's/[\\&|]/\\&/g')
+    sed -i "s|${esc_target}|${esc_new}|g" "$conf"
     info "Заменено: $(basename "$target_path") → ${new_name}"
     service_restart "$init_s"
     pause
@@ -2607,6 +2635,7 @@ menu_hosts() {
   info "Загрузка hosts..."
   if ! download_file "${RAW_BASE}/hosts" "$tmp_h"; then
     error "Не удалось скачать hosts."
+    [ "${CLI_MODE:-0}" -eq 0 ] && pause
     return 1
   fi
   tr -d '\r' < "$tmp_h" > "${tmp_h}.lf"
@@ -2621,6 +2650,7 @@ menu_hosts() {
 
   if [ ! -s "$sec_file" ]; then
     error "В файле hosts нет секций (#...)."
+    [ "${CLI_MODE:-0}" -eq 0 ] && pause
     return 1
   fi
 
@@ -2671,11 +2701,23 @@ menu_hosts() {
       local ips_raw="${MENU_TMPDIR}/ytimg_ips.txt" best_ip="" best_t="999999" yip yres ycode yt
       : > "$ips_raw"
       {
-        nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
-        nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
-        nslookup i.ytimg.com 2>/dev/null || true
-        curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null || true
-      } | grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' | grep -vE '^(127\.|0\.|1\.1\.1\.1$|8\.8\.8\.8$|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
+        {
+          nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
+          nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
+          nslookup i.ytimg.com 2>/dev/null || true
+        } | awk '
+          /^Server:/ { in_ans = 0; next }
+          /^Name:/   { in_ans = 1; next }
+          in_ans && /^Address/ {
+            for (i = 1; i <= NF; i++) {
+              if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+            }
+          }
+        '
+        curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null | \
+          grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+          grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+      } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
       if [ ! -s "$ips_raw" ]; then
         error "Не удалось получить IPv4-адреса для i.ytimg.com."
         pause
@@ -2713,6 +2755,7 @@ menu_hosts() {
         if grep -q '# BEGIN nfqws-menu ytimg' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu ytimg' /etc/hosts 2>/dev/null; then
           sed -i '/# BEGIN nfqws-menu ytimg/,/# END nfqws-menu ytimg/d' /etc/hosts 2>/dev/null || true
         fi
+        _ensure_trailing_newline /etc/hosts
         {
           echo "# BEGIN nfqws-menu ytimg"
           echo "${best_ip} i.ytimg.com i1.ytimg.com i2.ytimg.com i3.ytimg.com i4.ytimg.com i5.ytimg.com i6.ytimg.com i7.ytimg.com i8.ytimg.com i9.ytimg.com"
@@ -2841,6 +2884,7 @@ menu_hosts() {
     if grep -q '# BEGIN nfqws-menu hosts' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu hosts' /etc/hosts 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu hosts/,/# END nfqws-menu hosts/d' /etc/hosts 2>/dev/null || true
     fi
+    _ensure_trailing_newline /etc/hosts
     {
       echo "# BEGIN nfqws-menu hosts"
       cat "$pairs_uniq"
@@ -2857,7 +2901,7 @@ menu_hosts() {
 # ---------------------------------------------------------------------------
 menu_gamefilter() {
   local conf="/etc/nfqws2/nfqws2.conf" init_s="/etc/init.d/nfqws2-keenetic"
-  [ -f "$conf" ] || { error "Конфиг $conf не найден (Game Filter поддерживается для nfqws2)."; return 1; }
+  [ -f "$conf" ] || { error "Конфиг $conf не найден (Game Filter поддерживается для nfqws2)."; [ "${CLI_MODE:-0}" -eq 0 ] && pause; return 1; }
 
   while :; do
     local gf_status="выключен"
@@ -3023,6 +3067,9 @@ YouTube Видео CDN #8 (rr14---sn-n8v7kn7r)|https://rr14---sn-n8v7kn7r.google
 EOF
       ;;
     domain)
+      local _had_f=0
+      case $- in *f*) _had_f=1 ;; esac
+      set -f
       for d in $(printf '%s' "$custom_input" | tr ',;' '  '); do
         d=$(printf '%s' "$d" | tr -d ' \t\r\n')
         [ -z "$d" ] && continue
@@ -3030,6 +3077,7 @@ EOF
         [ -z "$host" ] && continue
         printf 'Свой домен (%s)|https://%s/\n' "$host" "$host" >> "$out_file"
       done
+      [ "$_had_f" -eq 0 ] && set +f
       ;;
     *)
       cat > "$out_file" <<'EOF'
@@ -3061,13 +3109,15 @@ EOF
 }
 
 _diag_check_one_url() {
-  local label="$1" url="$2" ok_file="$3" detail_file="$4" verbose="$5" ok=0
+  local label="$1" url="$2" ok_file="$3" detail_file="$4" verbose="$5" ok=0 cpid=""
   if command -v curl >/dev/null 2>&1; then
-    if curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
+    trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 143' TERM INT HUP
+    curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
        --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
-       -o /dev/null "$url" >/dev/null 2>&1; then
-      ok=1
-    fi
+       -o /dev/null "$url" >/dev/null 2>&1 &
+    cpid=$!
+    wait "$cpid" && ok=1
+    trap - TERM INT HUP
   else
     _http_get_stdout "$url" >/dev/null 2>&1 && ok=1
   fi
@@ -3089,16 +3139,20 @@ _diag_check_urls_file() {
   DIAG_LAST_TOTAL=$(wc -l < "$url_file" 2>/dev/null | tr -d ' ')
   [ -z "$DIAG_LAST_TOTAL" ] && DIAG_LAST_TOTAL=0
 
+  _DIAG_BG_PIDS=""
   while IFS='|' read -r label link || [ -n "$label" ]; do
     [ -z "$label" ] || [ -z "$link" ] && continue
     _diag_check_one_url "$label" "$link" "$ok_file" "$detail_file" "$verbose" &
+    _DIAG_BG_PIDS="${_DIAG_BG_PIDS} $!"
     run=$((run + 1))
     if [ "$run" -ge "$parallel" ]; then
       wait
+      _DIAG_BG_PIDS=""
       run=0
     fi
   done < "$url_file"
   wait
+  _DIAG_BG_PIDS=""
 
   DIAG_LAST_OK=$(wc -l < "$ok_file" 2>/dev/null | tr -d ' ')
   [ -z "$DIAG_LAST_OK" ] && DIAG_LAST_OK=0
@@ -3180,6 +3234,7 @@ _diag_bench_zapret2() {
   }
   _bench_z2_trap() {
     trap - INT TERM HUP
+    _diag_kill_bg
     _bench_z2_restore
     exit 130
   }
@@ -3322,6 +3377,7 @@ diag_auto_benchmark() {
 
   _bench_restore_trap() {
     trap - INT TERM HUP
+    _diag_kill_bg
     if [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ] && [ -n "$conf" ]; then
       cp -f "$orig_bak" "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
@@ -3551,6 +3607,8 @@ EOF
         cur_opt=$(cat "$z2_bak" 2>/dev/null || true)
       fi
       if [ "$mode" = "circular" ]; then
+        mkdir -p /opt/zapret2/ipset
+        [ -f /opt/zapret2/ipset/zapret-hosts-user-exclude.txt ] || : > /opt/zapret2/ipset/zapret-hosts-user-exclude.txt
         block="--new --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --filter-tcp=443 --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
       elif [ "$mode" = "wssize" ]; then
         mkdir -p /opt/zapret2/ipset
@@ -3560,10 +3618,11 @@ EOF
       else
         block="--new --filter-udp=443 --filter-l7=quic --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com --payload=quic_initial --lua-desync=drop:dir=out --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1"
       fi
-      local blobs rest_opt new_opt
+      local blobs rest_opt new_opt flat_opt
       block="${block#--new }"
-      blobs=$(printf '%s' "$cur_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
-      rest_opt=$(printf '%s' "$cur_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+      flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
+      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
+      rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
       if [ -n "$rest_opt" ]; then
         new_opt="${blobs}${block} --new ${rest_opt}"
       else
@@ -3660,6 +3719,7 @@ EOF
             dead_n=$((dead_n + 1))
             printf '  %s[DEAD]%s %s\n' "$RED" "$NC" "$h"
             if ! grep -qxF "address=/${h}/" "$ggc_conf" 2>/dev/null; then
+              _ensure_trailing_newline "$ggc_conf"
               printf 'address=/%s/\n' "$h" >> "$ggc_conf"
               added=$((added + 1))
             fi
@@ -3683,6 +3743,7 @@ EOF
         esac
         _yt_ensure_dnsmasq_confdir
         if ! grep -qxF "address=/${host}/" "$ggc_conf" 2>/dev/null; then
+          _ensure_trailing_newline "$ggc_conf"
           printf 'address=/%s/\n' "$host" >> "$ggc_conf"
           /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
           info "Добавлен NXDOMAIN для ${host}, dnsmasq перезагружен."
@@ -3692,7 +3753,7 @@ EOF
         pause
         ;;
       4)
-        local f_ok=0
+        local f_ok=0 lf ex
         for lf in /opt/zapret2/ipset/zapret-hosts-google.txt /opt/zapret2/ipset/zapret-hosts-user.txt /etc/nfqws2/lists/google.list /etc/nfqws2/lists/user.list; do
           [ -f "$lf" ] || continue
           if grep -qi 'googlevideo\.com' "$lf" 2>/dev/null; then
@@ -3709,10 +3770,12 @@ EOF
         if [ "$f_ok" -eq 0 ]; then
           warn "googlevideo.com не найден в активных списках. Добавляю в доступный user-список..."
           if [ -d /opt/zapret2/ipset ]; then
+            _ensure_trailing_newline /opt/zapret2/ipset/zapret-hosts-google.txt
             printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /opt/zapret2/ipset/zapret-hosts-google.txt
             [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
             info "Добавлено в /opt/zapret2/ipset/zapret-hosts-google.txt"
           elif [ -d /etc/nfqws2/lists ]; then
+            _ensure_trailing_newline /etc/nfqws2/lists/user.list
             printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /etc/nfqws2/lists/user.list
             [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart >/dev/null 2>&1 || true
             info "Добавлено в /etc/nfqws2/lists/user.list"
@@ -4508,7 +4571,7 @@ tg_restart_all() {
 
 tg_remove_all() {
   confirm_no "Удалить все установленные TG WS Proxy?" || return 0
-  local s
+  local s pid
   for s in /etc/init.d/tg-ws* /etc/init.d/tgws; do
     [ -x "$s" ] || continue
     "$s" stop >/dev/null 2>&1 || true
@@ -4830,13 +4893,14 @@ menu_openwrt_mirrors() {
   feed_files=$(printf '%s' "$feed_files" | sed 's/^ //')
   if [ -z "$feed_files" ]; then
     error "Файлы официальных репозиториев OpenWrt (distfeeds) не найдены."
+    [ "${CLI_MODE:-0}" -eq 0 ] && pause
     return 1
   fi
 
   while :; do
     cur_url=""
     for f in $feed_files; do
-      cur_url=$(sed -nE 's|.*(https?://[^[:space:]]+)/(releases\|snapshots).*|\1|p' "$f" 2>/dev/null | head -1)
+      cur_url=$(sed -nE 's#.*(https?://[^[:space:]]+)/(releases|snapshots).*#\1#p' "$f" 2>/dev/null | head -1)
       [ -n "$cur_url" ] && break
     done
     echo
@@ -4874,10 +4938,12 @@ menu_openwrt_mirrors() {
     esac
 
     [ -z "$cur_url" ] && { error "Не удалось определить текущий URL в ${feed_files}."; pause; continue; }
+    local esc_new
     esc_cur=$(printf '%s' "$cur_url" | sed 's/[.[\\*^$|]/\\&/g')
+    esc_new=$(printf '%s' "$new_url" | sed 's/[\\&|]/\\&/g')
     for f in $feed_files; do
       backup_file "$f"
-      sed -i "s|${esc_cur}|${new_url}|g" "$f"
+      sed -i "s|${esc_cur}|${esc_new}|g" "$f"
     done
     info "Зеркало изменено: ${cur_url} → ${new_url}"
     info "Проверка и обновление индекса пакетов..."
@@ -4925,10 +4991,12 @@ menu_service() {
             pkg_is_installed "$p" && apk add -u "$p" 2>/dev/null || true
           done
         fi
+        pause
         ;;
       2)
         opkg_kill_others
         pkg_update && info "Индекс пакетов обновлён." || error "Ошибка обновления индекса."
+        pause
         ;;
       3)
         if check_nfqueue_kmods; then
@@ -4940,19 +5008,21 @@ menu_service() {
             pkg_install kmod-nfnetlink-queue kmod-nft-queue 2>/dev/null || true
           fi
         fi
+        pause
         ;;
       4)
         [ -x /etc/init.d/nfqws-keenetic ] && /etc/init.d/nfqws-keenetic restart && info "nfqws-keenetic перезапущен"
         [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart && info "nfqws2-keenetic перезапущен"
         [ -x /etc/init.d/nfqws-keenetic-web ] && /etc/init.d/nfqws-keenetic-web restart && info "nfqws-keenetic-web перезапущен"
+        pause
         ;;
-      5) toggle_flow_offload_fix ;;
-      6) menu_backup_all ;;
-      7) menu_restore_all ;;
-      8) menu_clear_logs ;;
+      5) toggle_flow_offload_fix; pause ;;
+      6) menu_backup_all; pause ;;
+      7) menu_restore_all; pause ;;
+      8) menu_clear_logs; pause ;;
       9) menu_openwrt_mirrors ;;
       0|00|"") return 0 ;;
-      *) warn "Неверный выбор." ;;
+      *) warn "Неверный выбор."; pause ;;
     esac
   done
 }
@@ -5075,13 +5145,17 @@ menu_update_self() {
           continue
         fi
         tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
-        if ! sh -n "$tmp_self" 2>/dev/null; then
-          error "Скачанный файл не прошёл проверку синтаксиса sh -n!"
+        if ! sh -n "$tmp_self" 2>/dev/null || ! grep -q 'SCRIPT_VERSION=' "$tmp_self" 2>/dev/null; then
+          error "Скачанный файл не прошёл проверку синтаксиса/целостности!"
           pause
           continue
         fi
         backup_file "$self_path"
-        cp -f "$tmp_self" "$self_path"
+        if ! cp -f "$tmp_self" "$self_path"; then
+          error "Не удалось записать обновление в ${self_path} (проверьте свободное место)."
+          pause
+          continue
+        fi
         chmod +x "$self_path"
         info "Скрипт обновлён."
         if [ "${CLI_MODE:-0}" -eq 1 ]; then
