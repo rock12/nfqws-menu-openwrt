@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.53-openwrt
+# Версия: 1.0.54-openwrt
 
-SCRIPT_VERSION="1.0.53-openwrt"
+SCRIPT_VERSION="1.0.54-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3579,6 +3579,43 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 EOF
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
+    elif [ "$mode" = "circular_lite" ]; then
+      local yt_blob="fake_default_tls" yt_blob_def=""
+      mkdir -p /etc/nfqws2/blobs /etc/nfqws2/lists
+      [ -f /etc/nfqws2/lists/exclude.list ] || : > /etc/nfqws2/lists/exclude.list
+      if [ ! -s /etc/nfqws2/blobs/tls_clienthello_www_google_com.bin ]; then
+        download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /etc/nfqws2/blobs/tls_clienthello_www_google_com.bin 2>/dev/null || true
+      fi
+      if [ -s /etc/nfqws2/blobs/tls_clienthello_www_google_com.bin ]; then
+        yt_blob="yt_google"
+        yt_blob_def="--blob=yt_google:@/etc/nfqws2/blobs/tls_clienthello_www_google_com.bin"
+      fi
+      [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
+      cat >> "$n2_conf" <<EOF
+# BEGIN nfqws-menu YT-Fix
+# YT-Fix: circular_lite
+NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
+${yt_blob_def:+${yt_blob_def}
+}--new
+--filter-tcp=443 --filter-l7=tls
+--hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com
+--hostlist-exclude=/etc/nfqws2/lists/exclude.list
+--in-range=-d50
+--out-range=-d50
+--lua-desync=circular:fails=1:time=300:retrans=3:nld=2
+--payload=tls_client_hello
+--lua-desync=fake:blob=${yt_blob}:repeats=2:tcp_md5:badseq:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1
+--lua-desync=multidisorder:pos=1,midsld:tcp_md5:badseq:strategy=1
+--lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2
+--lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3
+--lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4"
+# END nfqws-menu YT-Fix
+EOF
+      if ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
+        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
+      fi
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
     else
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
@@ -3613,6 +3650,17 @@ EOF
       fi
       if [ "$mode" = "circular" ]; then
         block="--new --filter-tcp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
+      elif [ "$mode" = "circular_lite" ]; then
+        local z2_blob="fake_default_tls" z2_blob_def=""
+        mkdir -p /opt/zapret2/files/fake
+        if [ ! -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+          download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin 2>/dev/null || true
+        fi
+        if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+          z2_blob="yt_google"
+          z2_blob_def="--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin "
+        fi
+        block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:repeats=2:tcp_md5:badseq:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:badseq:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4"
       elif [ "$mode" = "wssize" ]; then
         [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
@@ -3623,7 +3671,8 @@ EOF
       local blobs rest_opt new_opt flat_opt
       block="${block#--new }"
       flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
+      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | grep -v '^--blob=yt_google:' | tr '\n' ' ' || true)
+      [ "$mode" = "circular_lite" ] && blobs="${z2_blob_def:-}${blobs}"
       rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
       if [ -n "$rest_opt" ]; then
         new_opt="${blobs}${block} --new ${rest_opt}"
@@ -3652,12 +3701,24 @@ menu_youtube_ggc_fix() {
     if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
       pidof https-dns-proxy >/dev/null 2>&1 && doh_st="${GREEN}активен ($(doh_proxy_status))${NC}" || doh_st="${YELLOW}остановлен${NC}"
     fi
-    if grep -q '# YT-Fix: circular' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "circular" ]; then
+    if grep -q '# YT-Fix: circular_lite' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "circular_lite" ]; then
+      yt_prof="${GREEN}Circular Lite (seqovl + autottl + Google blob)${NC}"
+    elif grep -q '# YT-Fix: circular' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "circular" ]; then
       yt_prof="${GREEN}Circular (hostfakesplit x6)${NC}"
     elif grep -q '# YT-Fix: nofake' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "nofake" ]; then
       yt_prof="${GREEN}Без fake (multidisorder + drop QUIC)${NC}"
     elif grep -q '# YT-Fix: wssize' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "wssize" ]; then
       yt_prof="${GREEN}WSSize (wsize=1:scale=6 + multidisorder)${NC}"
+    fi
+    local lan6_st="${DIM}неизвестно${NC}" lan6_ra="" lan6_d6=""
+    if command -v uci >/dev/null 2>&1; then
+      lan6_ra=$(uci -q get dhcp.lan.ra 2>/dev/null || true)
+      lan6_d6=$(uci -q get dhcp.lan.dhcpv6 2>/dev/null || true)
+      if [ "$lan6_ra" = "disabled" ] && [ "$lan6_d6" = "disabled" ]; then
+        lan6_st="${GREEN}отключён в LAN (фикс для Smart TV)${NC}"
+      else
+        lan6_st="${YELLOW}включён (${lan6_ra:-default}/${lan6_d6:-default})${NC}"
+      fi
     fi
 
     echo
@@ -3665,6 +3726,7 @@ menu_youtube_ggc_fix() {
     printf "  Блокировка QUIC (UDP/443):       %s\n" "$quic_st"
     printf "  Отсечено мёртвых GGC (NXDOMAIN): %s\n" "${CYAN}${ggc_cnt} шт.${NC}"
     printf "  Профиль YouTube:                 %s\n" "$yt_prof"
+    printf "  IPv6 в LAN (RA/DHCPv6):          %s\n" "$lan6_st"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
     echo "  1) Включить/выключить блокировку QUIC (UDP/443 → reject, быстрый откат на TCP)"
     echo "  2) Проверить GGC-кэши (rr*.googlevideo.com) и отсечь мёртвые (NXDOMAIN)"
@@ -3674,7 +3736,9 @@ menu_youtube_ggc_fix() {
     echo "  6) Профиль YouTube Circular (авторотация hostfakesplit для googlevideo/gvt1)"
     echo "  7) Профиль YouTube без fake (multidisorder + drop QUIC)"
     echo "  8) Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder)"
-    echo "  9) Отключить кастомный профиль YouTube (откат)"
+    echo "  9) Профиль YouTube Circular Lite (seqovl + autottl + Google blob)"
+    echo " 10) Отключить кастомный профиль YouTube (откат)"
+    echo " 11) Отключить/включить IPv6 в LAN (RA/DHCPv6 — фикс обрывов на Smart TV)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -3820,8 +3884,58 @@ EOF
         pause
         ;;
       9)
+        if _yt_apply_custom_profile "circular_lite"; then
+          info "Профиль YouTube Circular Lite (seqovl + autottl + Google blob) применён!"
+        else
+          warn "Не найден установленный nfqws2-keenetic или zapret2."
+        fi
+        pause
+        ;;
+      10)
         _yt_apply_custom_profile "off" >/dev/null 2>&1 || true
         info "Кастомный профиль YouTube отключён."
+        pause
+        ;;
+      11)
+        if ! command -v uci >/dev/null 2>&1; then
+          error "Требуется UCI."
+          pause
+          continue
+        fi
+        local bak6="${MENU_DIR}/lan_ipv6.bak" cur_ra cur_d6 cur_ndp
+        cur_ra=$(uci -q get dhcp.lan.ra 2>/dev/null || true)
+        cur_d6=$(uci -q get dhcp.lan.dhcpv6 2>/dev/null || true)
+        cur_ndp=$(uci -q get dhcp.lan.ndp 2>/dev/null || true)
+        backup_file /etc/config/dhcp
+        if [ "$cur_ra" = "disabled" ] && [ "$cur_d6" = "disabled" ]; then
+          if [ -f "$bak6" ]; then
+            local o_ra="" o_d6="" o_ndp=""
+            . "$bak6" 2>/dev/null || true
+            [ -n "$o_ra" ] && uci_set_val "dhcp.lan.ra" "$o_ra" || uci -q delete dhcp.lan.ra 2>/dev/null || true
+            [ -n "$o_d6" ] && uci_set_val "dhcp.lan.dhcpv6" "$o_d6" || uci -q delete dhcp.lan.dhcpv6 2>/dev/null || true
+            [ -n "$o_ndp" ] && uci_set_val "dhcp.lan.ndp" "$o_ndp" || uci -q delete dhcp.lan.ndp 2>/dev/null || true
+            rm -f "$bak6"
+          else
+            uci_set_val "dhcp.lan.ra" "server"
+            uci_set_val "dhcp.lan.dhcpv6" "server"
+            uci -q delete dhcp.lan.ndp 2>/dev/null || true
+          fi
+          uci commit dhcp 2>/dev/null || true
+          [ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1 || true
+          info "Раздача IPv6 в LAN (RA/DHCPv6) включена обратно."
+        else
+          mkdir -p "$MENU_DIR"
+          printf 'o_ra=%s\no_d6=%s\no_ndp=%s\n' \
+            "$(printf '%s' "$cur_ra" | tr -cd 'a-zA-Z0-9_-')" \
+            "$(printf '%s' "$cur_d6" | tr -cd 'a-zA-Z0-9_-')" \
+            "$(printf '%s' "$cur_ndp" | tr -cd 'a-zA-Z0-9_-')" > "$bak6"
+          uci_set_val "dhcp.lan.ra" "disabled"
+          uci_set_val "dhcp.lan.dhcpv6" "disabled"
+          uci_set_val "dhcp.lan.ndp" "disabled"
+          uci commit dhcp 2>/dev/null || true
+          [ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1 || true
+          info "Раздача IPv6 в LAN (RA / DHCPv6 / NDP-Proxy) отключена — переподключите ТВ к сети."
+        fi
         pause
         ;;
       0|00|"") return 0 ;;
