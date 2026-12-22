@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.58-openwrt
+# Версия: 1.0.59-openwrt
 
-SCRIPT_VERSION="1.0.58-openwrt"
+SCRIPT_VERSION="1.0.59-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1622,7 +1622,7 @@ _zapret2_apply_flowseal_bat() {
   [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
 
   if [ -x /etc/init.d/zapret2 ]; then
-    /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    zapret2_apply_and_restart
     return 0
   fi
   return 2
