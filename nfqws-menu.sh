@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.55-openwrt
+# Версия: 1.0.56-openwrt
 
-SCRIPT_VERSION="1.0.55-openwrt"
+SCRIPT_VERSION="1.0.56-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -2760,6 +2760,9 @@ menu_hosts() {
           nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
           nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
           nslookup i.ytimg.com 2>/dev/null || true
+          nslookup youtube.com 1.1.1.1 2>/dev/null || true
+          nslookup youtube.com 8.8.8.8 2>/dev/null || true
+          nslookup youtube.com 2>/dev/null || true
         } | awk '
           /^Server:/ { in_ans = 0; next }
           /^Name:/   { in_ans = 1; next }
@@ -2770,6 +2773,9 @@ menu_hosts() {
           }
         '
         curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null | \
+          grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+          grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+        curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=youtube.com&type=A" 2>/dev/null | \
           grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
           grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
       } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
@@ -3621,11 +3627,12 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --new
 --ipset=/etc/nfqws2/lists/ggc.list
 --ipset-exclude=/etc/nfqws2/lists/ipset_exclude.list
---filter-tcp=443 --filter-l7=tls
+--filter-tcp=443
 --lua-desync=wssize:wsize=1:scale=1
+--payload=tls_client_hello
 --lua-desync=multidisorder:pos=midsld
 --new
---filter-tcp=443 --filter-l7=tls
+--filter-tcp=443
 --hostlist-domains=googlevideo.com,gvt1.com
 --lua-desync=wssize:wsize=1:scale=6
 --payload=tls_client_hello
@@ -3719,7 +3726,7 @@ EOF
       elif [ "$mode" = "wssize" ]; then
         [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
-        block="--new --ipset=/opt/zapret2/ipset/ggc.list --ipset-exclude=/opt/zapret2/ipset/zapret-ip-exclude.txt --filter-tcp=443 --filter-l7=tls --lua-desync=wssize:wsize=1:scale=1 --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
+        block="--new --ipset=/opt/zapret2/ipset/ggc.list --ipset-exclude=/opt/zapret2/ipset/zapret-ip-exclude.txt --filter-tcp=443 --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       else
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
@@ -3761,6 +3768,134 @@ EOF
   [ "$applied" -eq 1 ]
 }
 
+_yt_toggle_cdn_observer() {
+  local n2_conf="/etc/nfqws2/nfqws2.conf" applied=0
+  local obs_url="${RAW_BASE}/yt-cdn-observe.lua"
+  local tmp_lua="${MENU_TMPDIR}/yt-cdn-observe.lua"
+
+  # Определяем, включён ли уже наблюдатель
+  local is_on=0
+  if grep -q '# BEGIN nfqws-menu YT-Observe' "$n2_conf" 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_observe" ]; then
+    is_on=1
+  fi
+
+  if [ "$is_on" -eq 1 ]; then
+    if [ -f "$n2_conf" ]; then
+      backup_file "$n2_conf"
+      awk '/^# BEGIN nfqws-menu YT-Observe/{skip=1;next}/^# END nfqws-menu YT-Observe/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_obs.tmp" && mv -f "${MENU_TMPDIR}/n2_obs.tmp" "$n2_conf"
+      sed -i 's|--writable=/tmp/nfqws2-yt-observe ||g; s|--lua-init=yt_cdn_observe_mode='\''log_add'\'' ||g; s|--lua-init=yt_cdn_list_path='\''[^'\'']*'\'' ||g; s|--lua-init=@/etc/nfqws2/lua/yt-cdn-observe\.lua ||g' "$n2_conf" 2>/dev/null || true
+      _trim_trailing_blank_lines "$n2_conf"
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
+    fi
+    if zapret2_is_installed && command -v uci >/dev/null 2>&1 && [ -f "${MENU_DIR}/z2_yt_observe" ]; then
+      local cur_opt new_opt
+      backup_file /etc/config/zapret2
+      cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
+      new_opt=$(printf '%s' "$cur_opt" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g' | awk -v RS=' --new ' '
+        {
+          gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "")
+          if ($0 == "" || $0 ~ /yt_cdn_observe/ || $0 ~ /youtube-cdn-ip\.list/) next
+          if (out != "") out = out " --new " $0
+          else out = $0
+        }
+        END { print out }
+      ')
+      uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
+      uci commit zapret2 2>/dev/null || true
+      rm -f "${MENU_DIR}/z2_yt_observe"
+      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+      applied=1
+    fi
+    [ "$applied" -eq 1 ] && info "Автонаблюдатель YouTube CDN (yt-cdn-observe.lua) отключён." || info "Автонаблюдатель не был включён."
+    return 0
+  fi
+
+  if ! download_file "$obs_url" "$tmp_lua" || [ ! -s "$tmp_lua" ]; then
+    error "Не удалось скачать yt-cdn-observe.lua."
+    return 1
+  fi
+
+  if [ -f "$n2_conf" ]; then
+    local svc_user="nobody"
+    svc_user=$(sed -nE 's/^USER="?([^"[:space:]]+)"?.*/\1/p' "$n2_conf" 2>/dev/null | head -1)
+    [ -z "$svc_user" ] && svc_user="nobody"
+    mkdir -p /etc/nfqws2/lua /etc/nfqws2/lists /tmp/nfqws2-yt-observe
+    cp -f "$tmp_lua" /etc/nfqws2/lua/yt-cdn-observe.lua
+    chmod 0644 /etc/nfqws2/lua/yt-cdn-observe.lua
+    [ -f /etc/nfqws2/lists/youtube-cdn-ip.list ] || : > /etc/nfqws2/lists/youtube-cdn-ip.list
+    chown "$svc_user" /etc/nfqws2/lists/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /etc/nfqws2/lists/youtube-cdn-ip.list 2>/dev/null || true
+    chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
+
+    backup_file "$n2_conf"
+    if ! grep -q 'yt-cdn-observe.lua' "$n2_conf" 2>/dev/null; then
+      local init_str="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/etc/nfqws2/lists/youtube-cdn-ip.list' --lua-init=@/etc/nfqws2/lua/yt-cdn-observe.lua "
+      sed -i "s|^NFQWS_BASE_ARGS=\"|NFQWS_BASE_ARGS=\"${init_str}|" "$n2_conf" 2>/dev/null || true
+    fi
+    _ensure_trailing_newline "$n2_conf"
+    cat >> "$n2_conf" <<'EOF'
+# BEGIN nfqws-menu YT-Observe
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--new
+--name=yt-cdn-observe
+--filter-tcp=443
+--ipset=/etc/nfqws2/lists/youtube-cdn-ip.list
+--ipset-ip=0.0.0.0/32
+--in-range=a
+--lua-desync=yt_cdn_observe
+--in-range=x
+--lua-desync=wssize:wsize=1:scale=1
+--payload=tls_client_hello
+--lua-desync=multidisorder:pos=midsld
+--new
+--filter-tcp=443
+--hostlist-domains=googlevideo.com
+--in-range=a
+--lua-desync=yt_cdn_observe
+--in-range=x
+--payload=tls_client_hello
+--lua-desync=multidisorder:pos=midsld"
+# END nfqws-menu YT-Observe
+EOF
+    service_restart /etc/init.d/nfqws2-keenetic
+    applied=1
+  fi
+
+  if zapret2_is_installed && command -v uci >/dev/null 2>&1; then
+    mkdir -p /opt/zapret2/lua /opt/zapret2/ipset /tmp/nfqws2-yt-observe
+    cp -f "$tmp_lua" /opt/zapret2/lua/yt-cdn-observe.lua
+    chmod 0644 /opt/zapret2/lua/yt-cdn-observe.lua
+    [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] || : > /opt/zapret2/ipset/youtube-cdn-ip.list
+    chown daemon /opt/zapret2/ipset/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || true
+    chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
+
+    backup_file /etc/config/zapret2
+    local cur_opt flat_opt obs_init obs_prof new_opt
+    cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
+    flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
+    flat_opt=$(printf '%s' "$flat_opt" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+    obs_init="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list' --lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua"
+    obs_prof="--filter-tcp=443 --ipset=/opt/zapret2/ipset/youtube-cdn-ip.list --ipset-ip=0.0.0.0/32 --in-range=a --lua-desync=yt_cdn_observe --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --hostlist-domains=googlevideo.com --in-range=a --lua-desync=yt_cdn_observe --in-range=x --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
+    if [ -n "$flat_opt" ]; then
+      new_opt="${obs_init} ${obs_prof} --new ${flat_opt}"
+    else
+      new_opt="${obs_init} ${obs_prof}"
+    fi
+    uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
+    uci commit zapret2 2>/dev/null || true
+    mkdir -p "$MENU_DIR"
+    : > "${MENU_DIR}/z2_yt_observe"
+    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    applied=1
+  fi
+
+  if [ "$applied" -eq 1 ]; then
+    info "Автонаблюдатель YouTube CDN включён (лог: /tmp/nfqws2-yt-observe/events.log)."
+  else
+    warn "Не найден установленный nfqws2-keenetic или zapret2."
+  fi
+}
+
 menu_youtube_ggc_fix() {
   local quic_nft="/etc/nftables.d/90-nfqws-block-quic.nft"
   local ggc_conf="/etc/dnsmasq.d/nfqws-yt-ggc.conf"
@@ -3791,11 +3926,19 @@ menu_youtube_ggc_fix() {
       fi
     fi
 
+    local obs_st="${DIM}выключен${NC}" obs_cnt=0
+    if grep -q '# BEGIN nfqws-menu YT-Observe' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_observe" ]; then
+      [ -f /etc/nfqws2/lists/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /etc/nfqws2/lists/youtube-cdn-ip.list 2>/dev/null || echo 0)
+      [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || echo 0)
+      obs_st="${GREEN}включён (поймано IP: ${obs_cnt})${NC}"
+    fi
+
     echo
     printf '%s\n' "${BOLD}── Fix YouTube (зависание GGC-кэшей / QUIC) ──${NC}"
     printf "  Блокировка QUIC (UDP/443):       %s\n" "$quic_st"
     printf "  Отсечено мёртвых GGC (NXDOMAIN): %s\n" "${CYAN}${ggc_cnt} шт.${NC}"
     printf "  Профиль YouTube:                 %s\n" "$yt_prof"
+    printf "  Автонаблюдатель CDN (Lua):       %s\n" "$obs_st"
     printf "  IPv6 в LAN (RA/DHCPv6):          %s\n" "$lan6_st"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
     echo "  1) Блокировка QUIC (UDP/443 → reject, если на ПК/ТВ не переключается на TCP; на телефонах лучше НЕ включать)"
@@ -3809,6 +3952,7 @@ menu_youtube_ggc_fix() {
     echo "  9) YouTube Видео: умный автоподбор (Circular Lite + Google blob) [Рекомендуется]"
     echo " 10) Отключить кастомный профиль YouTube (откат)"
     echo " 11) Отключить/включить IPv6 в LAN (RA/DHCPv6 — фикс обрывов на Smart TV)"
+    echo " 12) Включить/выключить автонаблюдатель YouTube CDN (yt-cdn-observe.lua)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -4006,6 +4150,10 @@ EOF
           [ -x /etc/init.d/odhcpd ] && /etc/init.d/odhcpd restart >/dev/null 2>&1 || true
           info "Раздача IPv6 в LAN (RA / DHCPv6 / NDP-Proxy) отключена — переподключите ТВ к сети."
         fi
+        pause
+        ;;
+      12)
+        _yt_toggle_cdn_observer
         pause
         ;;
       0|00|"") return 0 ;;
