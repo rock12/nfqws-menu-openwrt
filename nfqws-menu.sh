@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.59-openwrt
+# Версия: 1.0.60-openwrt
 
-SCRIPT_VERSION="1.0.59-openwrt"
+SCRIPT_VERSION="1.0.60-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1309,14 +1309,16 @@ zapret2_apply_balanced_preset() {
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:tls_mod=rnd,rndsni,padencap --lua-desync=multidisorder:pos=1,midsld
 --new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=6:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000:repeats=6 --lua-desync=multidisorder:pos=midsld
+--new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=11
 --new --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=2
---new --filter-udp=3478,5349,50000-50050 --filter-l7=stun --payload=stun --lua-desync=fake:blob=fake_default_udp:repeats=2:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
+--new --filter-udp=3478,5349,19294-19344,50000-50050 --filter-l7=stun --payload=stun --lua-desync=fake:blob=fake_default_udp:repeats=2:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
+--new --filter-udp=19294-19344,50000-65535 --out-range=-n2 --lua-desync=fake:blob=0x00:payload=~empty:repeats=10
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+1:seqovl=sniext:seqovl_pattern=fake_default_tls
 --new --filter-tcp=80 --filter-l7=http --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=http_req --lua-desync=http_methodeol --lua-desync=multisplit:pos=host+1"
 
   backup_file /etc/config/zapret2
-  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "80,443"
-  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "443,3478,5349,50000-65535"
+  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "80,443,2053,2083,2087,2096,8443"
+  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "443,3478,5349,19294-19344,50000-65535"
   uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
   uci commit zapret2
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
