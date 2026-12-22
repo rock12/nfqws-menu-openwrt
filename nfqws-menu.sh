@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.57-openwrt
+# Версия: 1.0.58-openwrt
 
-SCRIPT_VERSION="1.0.57-openwrt"
+SCRIPT_VERSION="1.0.58-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1259,6 +1259,11 @@ zapret2_uninstall() {
   info "zapret2 удалён."
 }
 
+zapret2_apply_and_restart() {
+  [ -x /opt/zapret2/sync_config.sh ] && /opt/zapret2/sync_config.sh >/dev/null 2>&1 || true
+  [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+}
+
 zapret2_apply_balanced_preset() {
   if ! zapret2_is_installed || ! command -v uci >/dev/null 2>&1; then
     error "Сначала установите zapret2 (пункт 1)."
@@ -1315,7 +1320,7 @@ zapret2_apply_balanced_preset() {
   uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
   uci commit zapret2
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
-  [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+  [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   info "Сбалансированный конфиг zapret2 применён (видеопоток YouTube, интерфейс, QUIC для телефонов, Discord и общие сайты разделены)."
 }
 
@@ -1346,7 +1351,7 @@ menu_zapret2() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1) zapret2_install; pause ;;
-      2) [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart && info "zapret2 перезапущен" || error "Служба zapret2 не найдена"; pause ;;
+      2) [ -x /etc/init.d/zapret2 ] && { [ -x /opt/zapret2/sync_config.sh ] && /opt/zapret2/sync_config.sh >/dev/null 2>&1 || true; /etc/init.d/zapret2 restart; } && info "zapret2 перезапущен" || error "Служба zapret2 не найдена"; pause ;;
       3) [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 stop && info "zapret2 остановлен" || error "Служба zapret2 не найдена"; pause ;;
       4) zapret2_sync_flowseal_assets; pause ;;
       5) zapret2_select_flowseal_strategy; pause ;;
@@ -1726,7 +1731,7 @@ zapret2_edit_lists() {
           else
             printf '%s\n' "$q" >> "$target"
             info "Добавлено: ${q} → ${tname}"
-            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+            [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
           fi
           pause
           ;;
@@ -1747,7 +1752,7 @@ zapret2_edit_lists() {
               if [ "$rc" -le 1 ]; then
                 mv -f "${MENU_TMPDIR}/list_edit.tmp" "$target"
                 info "Удалено. Перезапуск zapret2..."
-                [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+                [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
               else
                 rm -f "${MENU_TMPDIR}/list_edit.tmp" 2>/dev/null || true
                 error "Ошибка обновления файла ${tname}."
@@ -3298,7 +3303,7 @@ _diag_bench_zapret2() {
       uci -q delete zapret2.config.NFQWS2_OPT 2>/dev/null || uci_set_val "zapret2.config.NFQWS2_OPT" "" 2>/dev/null || true
     fi
     uci commit zapret2 2>/dev/null || true
-    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   }
   _bench_z2_trap() {
     trap - INT TERM HUP
@@ -3701,7 +3706,7 @@ EOF
         uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" 2>/dev/null || true
         uci commit zapret2 2>/dev/null || true
         rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
-        [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+        [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
         applied=1
       fi
     else
@@ -3767,7 +3772,7 @@ EOF
       uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
       uci commit zapret2 2>/dev/null || true
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode"
-      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+      [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
       applied=1
     fi
   fi
@@ -3811,7 +3816,7 @@ _yt_toggle_cdn_observer() {
       uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
       uci commit zapret2 2>/dev/null || true
       rm -f "${MENU_DIR}/z2_yt_observe"
-      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+      [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
       applied=1
     fi
     [ "$applied" -eq 1 ] && info "Автонаблюдатель YouTube CDN (yt-cdn-observe.lua) отключён." || info "Автонаблюдатель не был включён."
@@ -3892,7 +3897,7 @@ EOF
     uci commit zapret2 2>/dev/null || true
     mkdir -p "$MENU_DIR"
     : > "${MENU_DIR}/z2_yt_observe"
-    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+    [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
     applied=1
   fi
 
@@ -4059,7 +4064,7 @@ EOF
           if [ -d /opt/zapret2/ipset ]; then
             _ensure_trailing_newline /opt/zapret2/ipset/zapret-hosts-google.txt
             printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' >> /opt/zapret2/ipset/zapret-hosts-google.txt
-            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+            [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
             info "Добавлено в /opt/zapret2/ipset/zapret-hosts-google.txt"
           elif [ -d /etc/nfqws2/lists ]; then
             _ensure_trailing_newline /etc/nfqws2/lists/user.list
