@@ -14,7 +14,8 @@
     - `ipset-exclude.txt` → `zapret-ip-exclude.txt` (*Excluded IP entries*)
     - `.service/ipset-service.txt` (~530 КБ) → `cust4.txt` (*Custom file #4*, чтобы `User IP entries` оставался лёгким для ручных IP)
     - `list-general-user.txt` / `list-exclude-user.txt` → `cust1.txt` / `cust2.txt`
-  - Автоконвертация Windows `.bat`-стратегий Flowseal в OpenWrt UCI (`NFQWS2_PORTS_TCP`, `NFQWS2_PORTS_UDP`, `NFQWS2_OPT`) с поддержкой Game Filter
+  - Автоконвертация Windows `.bat`-стратегий Flowseal в OpenWrt UCI (`NFQWS2_PORTS_TCP`, `NFQWS2_PORTS_UDP`, `NFQWS2_OPT`) с поддержкой Game Filter и автоматической синхронизацией `/opt/zapret2/sync_config.sh`
+  - **Готовый сбалансированный конфиг (`2 → 10`)**: раздельные профили без дублей — видеопотоки `googlevideo` (`Circular Lite`), интерфейс/превью (`zapret-hosts-google.txt`), обход QUIC для телефонов и ТВ (`fake` + `quic_initial_www_google_com.bin`), полные порты Discord (TCP + QUIC + Voice/STUN `19294-19344,50000-65535`) и общие сайты (`zapret-hosts-user.txt`)
   - Встроенный **редактор списков (`2 → 7`)**: поиск, добавление, удаление, просмотр целиком / через `less` и редактирование в **`nano`** (с автоустановкой)
   - Быстрый доступ к **`https-dns-proxy` (`2 → 8`)** и **`Fix YouTube` (`2 → 9`)**
 - **`3. Fix подписи apk (OpenWrt 25.xx)`** — загрузка публичных ключей репозиториев, обёртка CLI в `/etc/profile` и патч LuCI `package-manager-call`, чтобы не вводить `--allow-untrusted` при каждой установке сторонних пакетов (с откатом)
@@ -22,17 +23,20 @@
 
 ### Стратегии, списки и YouTube (`5..12`)
 - **`5. Выбор стратегии (nfqws / nfqws2)`** — выбор любой из 51+ стратегий с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
-- **`6. Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)`** — комплексный обход проблем с загрузкой видео и застрявшими кэшами GGC (адаптировано отдельно под `nfqws2-keenetic` и `zapret2` с приоритетом профиля перед общими правилами):
-  - Блокировка QUIC (`UDP/443 → reject` в `nftables`) для принудительного отката браузеров на TCP
+- **`6. Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)`** — комплексный обход проблем с загрузкой видео и застрявшими кэшами GGC (адаптировано отдельно под `nfqws2-keenetic` и `zapret2` с очисткой дублей и приоритетом профиля):
+  - Блокировка QUIC (`UDP/443 → reject` в `nftables`) для принудительного отката на TCP *(для телефонов лучше оставлять выключенной)*
   - Блокировка проблемных GGC-кэшей через `NXDOMAIN` в `dnsmasq`
+  - Профиль **`Circular Lite`** (рекомендуется: `--in-range=-d50 --out-range=-d50`, `seqovl=1`, `ip_autottl` и реальный дамп `tls_clienthello_www_google_com.bin`)
   - Профиль **`Circular`** (6 вариантов `hostfakesplit` с автоперебором при сбое)
   - Профиль **`WSSize`** (`wsize=1:scale=1/6` + `multidisorder` + база адресов `ggc.list`)
   - Профиль **`Без fake`** (`multidisorder` + `quic drop`)
+  - **Отключение IPv6 в LAN (`6 → 11`)** (`RA` / `DHCPv6` / `NDP-Proxy` с сохранением бэкапа) — устраняет обрывы длинных видео на Smart TV
+  - **Автонаблюдатель YouTube CDN (`6 → 12`, `yt-cdn-observe.lua`)** — в реальном времени отслеживает зависающие `*.googlevideo.com` и автоматически добавляет их IP в `youtube-cdn-ip.list` под `wssize` без перезапуска службы
 - **`7. Game Filter (1024-65535)`** для `nfqws2` (`menu 7` / `menu game`)
 - **`8. Обновить IPSet List`** (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ggc.list`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
 - **`9. Загрузить rkn.list (125k+)`** и **`10. Обход блокировки DoT/DoH`** в `NFQWS_ARGS_CUSTOM`
 - **`11. Смена активных fake:blob`**
-- **`12. Обновление /etc/hosts (+ превью YT)`** — обновление по секциям (`#githubusercontent`, `#telegram` и др.) с перезагрузкой `dnsmasq`, а также **подбор и закрепление живого IP для превью YouTube (`i.ytimg.com`..`i9.ytimg.com`)** (`12 → 55` / `66`)
+- **`12. Обновление /etc/hosts (+ превью YT)`** — обновление по секциям (`#githubusercontent`, `#telegram` и др.) с перезагрузкой `dnsmasq`, а также **подбор и закрепление живого IP для превью YouTube (`i.ytimg.com`..`i9.ytimg.com`)** по DNS и резервному пулу `youtube.com` (`12 → 55` / `66`)
 
 ### Проверка и автоподбор (`13`)
 - **`13. Тест сайтов, YouTube CDN и автоподбор стратегий`** (`menu 13` / `menu diag`):
