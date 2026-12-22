@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.54-openwrt
+# Версия: 1.0.55-openwrt
 
-SCRIPT_VERSION="1.0.54-openwrt"
+SCRIPT_VERSION="1.0.55-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1259,6 +1259,59 @@ zapret2_uninstall() {
   info "zapret2 удалён."
 }
 
+zapret2_apply_balanced_preset() {
+  if ! zapret2_is_installed || ! command -v uci >/dev/null 2>&1; then
+    error "Сначала установите zapret2 (пункт 1)."
+    return 1
+  fi
+  mkdir -p /opt/zapret2/ipset /opt/zapret2/files/fake
+  local lf
+  for lf in zapret-hosts-google.txt zapret-hosts-user.txt zapret-hosts-user-exclude.txt zapret-hosts-discord.txt zapret-ip-exclude.txt; do
+    [ -f "/opt/zapret2/ipset/${lf}" ] || : > "/opt/zapret2/ipset/${lf}"
+  done
+  if [ ! -s /opt/zapret2/ipset/zapret-hosts-google.txt ]; then
+    printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' > /opt/zapret2/ipset/zapret-hosts-google.txt
+  fi
+  if [ ! -s /opt/zapret2/ipset/zapret-hosts-discord.txt ]; then
+    printf 'discord.com\ndiscordapp.com\ndiscord.gg\ndiscord.media\ndiscordapp.net\n' > /opt/zapret2/ipset/zapret-hosts-discord.txt
+  fi
+  [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ] || \
+    download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin 2>/dev/null || true
+  [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ] || \
+    download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/quic_initial_www_google_com.bin" /opt/zapret2/files/fake/quic_initial_www_google_com.bin 2>/dev/null || true
+
+  local b_tls="fake_default_tls" b_quic="fake_default_quic" blobs=""
+  if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+    b_tls="yt_google"
+    blobs="${blobs}--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin
+"
+  fi
+  if [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ]; then
+    b_quic="quic_google"
+    blobs="${blobs}--blob=quic_google:@/opt/zapret2/files/fake/quic_initial_www_google_com.bin
+"
+  fi
+
+  local opt
+  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:repeats=2:tcp_md5:badseq:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:badseq:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4
+--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:tls_mod=rnd,rndsni,padencap --lua-desync=multidisorder:pos=1,midsld
+--new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=6:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
+--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000:repeats=6 --lua-desync=multidisorder:pos=midsld
+--new --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=2
+--new --filter-udp=3478,5349,50000-50050 --filter-l7=stun --payload=stun --lua-desync=fake:blob=fake_default_udp:repeats=2:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
+--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+1:seqovl=sniext:seqovl_pattern=fake_default_tls
+--new --filter-tcp=80 --filter-l7=http --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=http_req --lua-desync=http_methodeol --lua-desync=multisplit:pos=host+1"
+
+  backup_file /etc/config/zapret2
+  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "80,443"
+  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "443,3478,5349,50000-65535"
+  uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
+  uci commit zapret2
+  rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
+  [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+  info "Сбалансированный конфиг zapret2 применён (видеопоток YouTube, интерфейс, QUIC для телефонов, Discord и общие сайты разделены)."
+}
+
 menu_zapret2() {
   local st v
   while :; do
@@ -1281,6 +1334,7 @@ menu_zapret2() {
     echo "  7) Редактор списков (найти / добавить / удалить IP или домен)"
     echo "  8) DNS over HTTPS (https-dns-proxy)"
     echo "  9) Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)"
+    echo " 10) Готовый сбалансированный конфиг (YouTube + Discord + сайты) [Рекомендуется]"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -1293,6 +1347,7 @@ menu_zapret2() {
       7) zapret2_edit_lists ;;
       8) menu_doh_proxy ;;
       9) menu_youtube_ggc_fix ;;
+      10) zapret2_apply_balanced_preset; pause ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
@@ -3649,7 +3704,7 @@ EOF
         printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' > /opt/zapret2/ipset/zapret-hosts-google.txt
       fi
       if [ "$mode" = "circular" ]; then
-        block="--new --filter-tcp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
+        block="--new --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "circular_lite" ]; then
         local z2_blob="fake_default_tls" z2_blob_def=""
         mkdir -p /opt/zapret2/files/fake
@@ -3660,11 +3715,11 @@ EOF
           z2_blob="yt_google"
           z2_blob_def="--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin "
         fi
-        block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:repeats=2:tcp_md5:badseq:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:badseq:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4"
+        block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:repeats=2:tcp_md5:badseq:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:badseq:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:tls_mod=rnd,rndsni,padencap --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "wssize" ]; then
         [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
-        block="--new --ipset=/opt/zapret2/ipset/ggc.list --ipset-exclude=/opt/zapret2/ipset/zapret-ip-exclude.txt --filter-tcp=443 --filter-l7=tls --lua-desync=wssize:wsize=1:scale=1 --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
+        block="--new --ipset=/opt/zapret2/ipset/ggc.list --ipset-exclude=/opt/zapret2/ipset/zapret-ip-exclude.txt --filter-tcp=443 --filter-l7=tls --lua-desync=wssize:wsize=1:scale=1 --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=wssize:wsize=1:scale=6 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       else
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
@@ -3674,6 +3729,21 @@ EOF
       blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | grep -v '^--blob=yt_google:' | tr '\n' ' ' || true)
       [ "$mode" = "circular_lite" ] && blobs="${z2_blob_def:-}${blobs}"
       rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+      # Вырезаем старые профили, относящиеся только к zapret-hosts-google.txt / googlevideo.com (чтобы не было дублей)
+      if [ -n "$rest_opt" ]; then
+        rest_opt=$(printf '%s' "$rest_opt" | awk -v RS=' --new ' '
+          {
+            gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "")
+            if ($0 == "") next
+            has_yt = ($0 ~ /zapret-hosts-google\.txt/ || $0 ~ /googlevideo\.com/)
+            has_other = ($0 ~ /zapret-hosts-user\.txt/ || $0 ~ /zapret-hosts-discord\.txt/ || $0 ~ /zapret-hosts-whatsapp\.txt/ || $0 ~ /cust[0-9]+\.txt/)
+            if (has_yt && !has_other) next
+            if (out != "") out = out " --new " $0
+            else out = $0
+          }
+          END { print out }
+        ')
+      fi
       if [ -n "$rest_opt" ]; then
         new_opt="${blobs}${block} --new ${rest_opt}"
       else
@@ -3728,15 +3798,15 @@ menu_youtube_ggc_fix() {
     printf "  Профиль YouTube:                 %s\n" "$yt_prof"
     printf "  IPv6 в LAN (RA/DHCPv6):          %s\n" "$lan6_st"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
-    echo "  1) Включить/выключить блокировку QUIC (UDP/443 → reject, быстрый откат на TCP)"
+    echo "  1) Блокировка QUIC (UDP/443 → reject, если на ПК/ТВ не переключается на TCP; на телефонах лучше НЕ включать)"
     echo "  2) Проверить GGC-кэши (rr*.googlevideo.com) и отсечь мёртвые (NXDOMAIN)"
     echo "  3) Добавить зависший GGC-домен в NXDOMAIN вручную"
     echo "  4) Проверить списки googlevideo.com + gvt1.com в zapret2 / nfqws2"
     echo "  5) Очистить заблокированные GGC-кэши (сбросить NXDOMAIN)"
-    echo "  6) Профиль YouTube Circular (авторотация hostfakesplit для googlevideo/gvt1)"
-    echo "  7) Профиль YouTube без fake (multidisorder + drop QUIC)"
-    echo "  8) Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder)"
-    echo "  9) Профиль YouTube Circular Lite (seqovl + autottl + Google blob)"
+    echo "  6) YouTube Видео: усиленный автоподбор (Circular hostfakesplit)"
+    echo "  7) YouTube: лёгкий режим без фейков (multidisorder + drop QUIC)"
+    echo "  8) YouTube Видео: против резания 16–20 КБ (WSSize)"
+    echo "  9) YouTube Видео: умный автоподбор (Circular Lite + Google blob) [Рекомендуется]"
     echo " 10) Отключить кастомный профиль YouTube (откат)"
     echo " 11) Отключить/включить IPv6 в LAN (RA/DHCPv6 — фикс обрывов на Smart TV)"
     echo "  0) ${LBL_BACK}"
