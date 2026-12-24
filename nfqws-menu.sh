@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.60-openwrt
+# Версия: 1.0.61-openwrt
 
-SCRIPT_VERSION="1.0.60-openwrt"
+SCRIPT_VERSION="1.0.61-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1416,6 +1416,9 @@ zapret2_sync_flowseal_assets() {
     enc_f=$(_z2_url_encode_name "$f")
     download_file "${FLOWSEAL_RAW}/lua/${enc_f}" "${lua_dir}/${f}" && info "  lua/${f}" || warn "  пропуск lua/${f}"
   done
+  if [ ! -s "${lua_dir}/quic-upgrade.lua" ]; then
+    download_file "${RAW_BASE}/quic-upgrade.lua" "${lua_dir}/quic-upgrade.lua" && chmod 0644 "${lua_dir}/quic-upgrade.lua" && info "  lua/quic-upgrade.lua (Flowseal 2.0)" || true
+  fi
 
   info "Загрузка blobs (bin/*.bin) Flowseal → ${fake_dir}..."
   local bin_list=""
@@ -1615,6 +1618,16 @@ _zapret2_apply_flowseal_bat() {
 
   local final_opt="${blob_args# } ${body_opt}"
   final_opt=$(printf '%s' "$final_opt" | sed 's/^ //; s/ $//')
+  case "$final_opt" in
+    *quic_upgrade*)
+      mkdir -p /opt/zapret2/lua
+      [ -s /opt/zapret2/lua/quic-upgrade.lua ] || { download_file "${RAW_BASE}/quic-upgrade.lua" /opt/zapret2/lua/quic-upgrade.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/quic-upgrade.lua || true; }
+      case "$final_opt" in
+        *quic-upgrade.lua*) ;;
+        *) [ -s /opt/zapret2/lua/quic-upgrade.lua ] && final_opt="--lua-init=@/opt/zapret2/lua/quic-upgrade.lua ${final_opt}" ;;
+      esac
+      ;;
+  esac
 
   [ "$quiet" -eq 0 ] && backup_file /etc/config/zapret2
   uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$tcp_ports"
