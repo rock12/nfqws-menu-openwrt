@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.61-openwrt
+# Версия: 1.0.62-openwrt
 
-SCRIPT_VERSION="1.0.61-openwrt"
+SCRIPT_VERSION="1.0.62-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1239,7 +1239,7 @@ zapret2_install() {
 
   if [ -x /etc/init.d/zapret2 ]; then
     /etc/init.d/zapret2 enable 2>/dev/null || true
-    /etc/init.d/zapret2 restart 2>/dev/null || true
+    zapret2_apply_and_restart
   fi
   info "zapret2 установлен!"
 }
@@ -1261,7 +1261,7 @@ zapret2_uninstall() {
 
 zapret2_apply_and_restart() {
   [ -x /opt/zapret2/sync_config.sh ] && /opt/zapret2/sync_config.sh >/dev/null 2>&1 || true
-  [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+  [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
 }
 
 zapret2_apply_balanced_preset() {
@@ -1321,7 +1321,7 @@ zapret2_apply_balanced_preset() {
   uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "443,3478,5349,19294-19344,50000-65535"
   uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
   uci commit zapret2
-  rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
+  rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" 2>/dev/null || true
   [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   info "Сбалансированный конфиг zapret2 применён (видеопоток YouTube, интерфейс, QUIC для телефонов, Discord и общие сайты разделены)."
 }
@@ -1634,7 +1634,7 @@ _zapret2_apply_flowseal_bat() {
   uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$udp_ports"
   uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
   uci commit zapret2
-  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
+  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" 2>/dev/null || true
 
   if [ -x /etc/init.d/zapret2 ]; then
     zapret2_apply_and_restart
@@ -1816,7 +1816,7 @@ zapret2_edit_lists() {
             nano "$target"
           fi
           if confirm_yes "Перезапустить zapret2 для применения изменений?"; then
-            [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 && info "zapret2 перезапущен"
+            [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart && info "zapret2 перезапущен"
           fi
           pause
           ;;
@@ -3390,6 +3390,7 @@ _diag_bench_zapret2() {
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
     _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || true
+    rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" 2>/dev/null || true
     info "Применена стратегия zapret2: ${best_strat}"
   else
     [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
@@ -3578,6 +3579,45 @@ _yt_ensure_dnsmasq_confdir() {
   fi
 }
 
+_z2_strip_yt_observe_opt() {
+  local raw="$1" flat globals rest
+  flat=$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
+  flat=$(printf '%s' "$flat" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  if [ -n "$rest" ]; then
+    rest=$(printf '%s' "$rest" | awk '
+      {
+        gsub(/[[:space:]]+--new([[:space:]]+|$)/, "\n")
+        n = split($0, parts, "\n")
+        out = ""
+        for (i = 1; i <= n; i++) {
+          p = parts[i]
+          gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
+          if (p == "" || p ~ /yt_cdn_observe/ || p ~ /youtube-cdn-ip\.list/) continue
+          out = (out != "") ? (out " --new " p) : p
+        }
+        print out
+      }
+    ')
+  fi
+  printf '%s' "${globals}${rest}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//'
+}
+
+_z2_add_yt_observe_opt() {
+  local clean globals rest obs_init obs_prof
+  clean=$(_z2_strip_yt_observe_opt "$1")
+  globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  obs_init="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list' --lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua"
+  obs_prof="--filter-tcp=443 --ipset=/opt/zapret2/ipset/youtube-cdn-ip.list --ipset-ip=0.0.0.0/32 --in-range=a --lua-desync=yt_cdn_observe --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --hostlist-domains=googlevideo.com --in-range=a --lua-desync=yt_cdn_observe --in-range=x --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
+  if [ -n "$rest" ]; then
+    printf '%s' "${obs_init} ${globals}${obs_prof} --new ${rest}" | sed 's/  */ /g; s/^ //; s/ $//'
+  else
+    printf '%s' "${obs_init} ${globals}${obs_prof}" | sed 's/  */ /g; s/^ //; s/ $//'
+  fi
+}
+
 _yt_apply_custom_profile() {
   local mode="$1" # circular | nofake | off
   local n2_conf="/etc/nfqws2/nfqws2.conf"
@@ -3617,7 +3657,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final"
 # END nfqws-menu YT-Fix
 EOF
-      if ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
+      if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
       service_restart /etc/init.d/nfqws2-keenetic
@@ -3670,8 +3710,9 @@ EOF
       applied=1
     elif [ "$mode" = "circular_lite" ]; then
       local yt_blob="fake_default_tls" yt_blob_def=""
-      mkdir -p /etc/nfqws2/blobs /etc/nfqws2/lists
+      mkdir -p /etc/nfqws2/blobs /etc/nfqws2/lists /etc/nfqws2/lua
       [ -f /etc/nfqws2/lists/exclude.list ] || : > /etc/nfqws2/lists/exclude.list
+      [ -s /etc/nfqws2/lua/zapret-auto.lua ] || download_file "${RAW_BASE}/strategies/lua/zapret-auto.lua" /etc/nfqws2/lua/zapret-auto.lua 2>/dev/null || true
       if [ ! -s /etc/nfqws2/blobs/tls_clienthello_www_google_com.bin ]; then
         download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /etc/nfqws2/blobs/tls_clienthello_www_google_com.bin 2>/dev/null || true
       fi
@@ -3700,7 +3741,7 @@ ${yt_blob_def:+${yt_blob_def}
 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4"
 # END nfqws-menu YT-Fix
 EOF
-      if ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
+      if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
       service_restart /etc/init.d/nfqws2-keenetic
@@ -3718,6 +3759,11 @@ EOF
     if [ "$mode" = "off" ]; then
       if [ -f "$z2_bak" ]; then
         base_opt=$(cat "$z2_bak" 2>/dev/null || true)
+        if [ -f "${MENU_DIR}/z2_yt_observe" ]; then
+          base_opt=$(_z2_add_yt_observe_opt "$base_opt")
+        else
+          base_opt=$(_z2_strip_yt_observe_opt "$base_opt")
+        fi
         uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" 2>/dev/null || true
         uci commit zapret2 2>/dev/null || true
         rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
@@ -3760,22 +3806,27 @@ EOF
       local blobs rest_opt new_opt flat_opt
       block="${block#--new }"
       flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--blob=[^[:space:]]+' 2>/dev/null | grep -v '^--blob=yt_google:' | tr '\n' ' ' || true)
+      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | grep -v '^--blob=yt_google:' | tr '\n' ' ' || true)
       [ "$mode" = "circular_lite" ] && blobs="${z2_blob_def:-}${blobs}"
-      rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--blob=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+      rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
       # Вырезаем старые профили, относящиеся только к zapret-hosts-google.txt / googlevideo.com (чтобы не было дублей)
       if [ -n "$rest_opt" ]; then
-        rest_opt=$(printf '%s' "$rest_opt" | awk -v RS=' --new ' '
+        rest_opt=$(printf '%s' "$rest_opt" | awk '
           {
-            gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "")
-            if ($0 == "") next
-            has_yt = ($0 ~ /zapret-hosts-google\.txt/ || $0 ~ /googlevideo\.com/)
-            has_other = ($0 ~ /zapret-hosts-user\.txt/ || $0 ~ /zapret-hosts-discord\.txt/ || $0 ~ /zapret-hosts-whatsapp\.txt/ || $0 ~ /cust[0-9]+\.txt/)
-            if (has_yt && !has_other) next
-            if (out != "") out = out " --new " $0
-            else out = $0
+            gsub(/[[:space:]]+--new([[:space:]]+|$)/, "\n")
+            n = split($0, parts, "\n")
+            out = ""
+            for (i = 1; i <= n; i++) {
+              p = parts[i]
+              gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
+              if (p == "") continue
+              has_yt = (p ~ /zapret-hosts-google\.txt/ || p ~ /googlevideo\.com/)
+              has_other = (p ~ /zapret-hosts-user\.txt/ || p ~ /zapret-hosts-discord\.txt/ || p ~ /zapret-hosts-whatsapp\.txt/ || p ~ /cust[0-9]+\.txt/)
+              if (has_yt && !has_other) continue
+              out = (out != "") ? (out " --new " p) : p
+            }
+            print out
           }
-          END { print out }
         ')
       fi
       if [ -n "$rest_opt" ]; then
@@ -3784,6 +3835,11 @@ EOF
         new_opt="${blobs}${block}"
       fi
       new_opt=$(printf '%s' "$new_opt" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+      if [ -f "${MENU_DIR}/z2_yt_observe" ]; then
+        new_opt=$(_z2_add_yt_observe_opt "$new_opt")
+      else
+        new_opt=$(_z2_strip_yt_observe_opt "$new_opt")
+      fi
       uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
       uci commit zapret2 2>/dev/null || true
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode"
@@ -3819,15 +3875,7 @@ _yt_toggle_cdn_observer() {
       local cur_opt new_opt
       backup_file /etc/config/zapret2
       cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
-      new_opt=$(printf '%s' "$cur_opt" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g' | awk -v RS=' --new ' '
-        {
-          gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "")
-          if ($0 == "" || $0 ~ /yt_cdn_observe/ || $0 ~ /youtube-cdn-ip\.list/) next
-          if (out != "") out = out " --new " $0
-          else out = $0
-        }
-        END { print out }
-      ')
+      new_opt=$(_z2_strip_yt_observe_opt "$cur_opt")
       uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
       uci commit zapret2 2>/dev/null || true
       rm -f "${MENU_DIR}/z2_yt_observe"
@@ -3897,17 +3945,9 @@ EOF
     chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
 
     backup_file /etc/config/zapret2
-    local cur_opt flat_opt obs_init obs_prof new_opt
+    local cur_opt new_opt
     cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
-    flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-    flat_opt=$(printf '%s' "$flat_opt" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
-    obs_init="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list' --lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua"
-    obs_prof="--filter-tcp=443 --ipset=/opt/zapret2/ipset/youtube-cdn-ip.list --ipset-ip=0.0.0.0/32 --in-range=a --lua-desync=yt_cdn_observe --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --hostlist-domains=googlevideo.com --in-range=a --lua-desync=yt_cdn_observe --in-range=x --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
-    if [ -n "$flat_opt" ]; then
-      new_opt="${obs_init} ${obs_prof} --new ${flat_opt}"
-    else
-      new_opt="${obs_init} ${obs_prof}"
-    fi
+    new_opt=$(_z2_add_yt_observe_opt "$cur_opt")
     uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
     uci commit zapret2 2>/dev/null || true
     mkdir -p "$MENU_DIR"

@@ -47,6 +47,7 @@ end
 
 local function covered(ip)
     local n = ipv4(ip)
+    if not n then return nil end
     local f = io.open(list_path, "r")
     if not f then return nil end
     local size = 0
@@ -79,6 +80,7 @@ end
 
 local function public_destination(ip)
     local a, b, c = ip:match("^(%d+)%.(%d+)%.(%d+)%.%d+$")
+    if not a then return false end
     a, b, c = tonumber(a), tonumber(b), tonumber(c)
     return a > 0 and a < 224 and a ~= 10 and a ~= 127
         and not (a == 100 and b >= 64 and b <= 127)
@@ -97,13 +99,23 @@ local function add_candidate(state)
         log("auto_add_skipped", fields(state) .. " reason=list_full")
         return
     end
+    local need_nl = false
+    local rf = io.open(list_path, "rb")
+    if rf then
+        local sz = rf:seek("end")
+        if sz and sz > 0 then
+            rf:seek("set", sz - 1)
+            if rf:read(1) ~= "\n" then need_nl = true end
+        end
+        rf:close()
+    end
     local f = io.open(list_path, "a")
     if not f then
         log("auto_add_error", fields(state) .. " reason=open_failed")
         return
     end
     local entry = state.ip .. "/32"
-    local written = f:write(entry .. "\n")
+    local written = f:write((need_nl and "\n" or "") .. entry .. "\n")
     local closed = f:close()
     if written and closed then
         log("auto_added", fields(state) .. " cidr=" .. entry)
