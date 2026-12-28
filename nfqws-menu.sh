@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.66-openwrt
+# Версия: 1.0.67-openwrt
 
-SCRIPT_VERSION="1.0.66-openwrt"
+SCRIPT_VERSION="1.0.67-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1293,6 +1293,8 @@ zapret2_apply_balanced_preset() {
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_max_ru.bin" /opt/zapret2/files/fake/tls_clienthello_max_ru.bin 2>/dev/null || true
   [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ] || \
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/quic_initial_www_google_com.bin" /opt/zapret2/files/fake/quic_initial_www_google_com.bin 2>/dev/null || true
+  [ -s /opt/zapret2/files/fake/stun.bin ] || \
+    download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/stun.bin" /opt/zapret2/files/fake/stun.bin 2>/dev/null || true
   mkdir -p /opt/zapret2/lua /opt/zapret2/ipset /tmp/nfqws2-yt-observe
   [ -s /opt/zapret2/lua/tls-watchdog.lua ] || { download_file "${RAW_BASE}/tls-watchdog.lua" /opt/zapret2/lua/tls-watchdog.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/tls-watchdog.lua || true; }
   [ -s /opt/zapret2/lua/yt-cdn-observe.lua ] || { download_file "${RAW_BASE}/yt-cdn-observe.lua" /opt/zapret2/lua/yt-cdn-observe.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/yt-cdn-observe.lua || true; }
@@ -1300,7 +1302,7 @@ zapret2_apply_balanced_preset() {
   chown daemon /opt/zapret2/ipset/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || true
   chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
 
-  local b_tls="fake_default_tls" b_max="" seq_max="" blobs=""
+  local b_tls="fake_default_tls" b_quic="fake_default_quic" b_max="" seq_max="" seq_tls="" b_stun="fake_default_udp" b_disc="fake_default_udp" blobs=""
   local wd_ms obs_hook=""
   wd_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
   case "$wd_ms" in ''|*[!0-9]*) wd_ms=750 ;; esac
@@ -1318,7 +1320,15 @@ zapret2_apply_balanced_preset() {
   fi
   if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
     b_tls="yt_google"
+    seq_tls="seqovl=681:seqovl_pattern=yt_google"
     blobs="${blobs}--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin
+"
+  else
+    seq_tls="seqovl=1"
+  fi
+  if [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ]; then
+    b_quic="quic_google"
+    blobs="${blobs}--blob=quic_google:@/opt/zapret2/files/fake/quic_initial_www_google_com.bin
 "
   fi
   if [ -s /opt/zapret2/files/fake/tls_clienthello_max_ru.bin ]; then
@@ -1330,19 +1340,24 @@ zapret2_apply_balanced_preset() {
     b_max="$b_tls"
     seq_max="seqovl=1"
   fi
+  if [ -s /opt/zapret2/files/fake/stun.bin ]; then
+    b_stun="stun_fake"
+    b_disc="discord_udp"
+    blobs="${blobs}--blob=stun_fake:@/opt/zapret2/files/fake/stun.bin
+--blob=discord_udp:@/opt/zapret2/files/fake/stun.bin
+"
+  fi
 
-  local opt wd_hook=""
+  local opt wd_hook="" stun_fake_line=""
+  [ "$b_stun" != "fake_default_udp" ] && stun_fake_line="--lua-desync=fake:blob=${b_stun}:repeats=8:tcp_ts=-600000:tcp_ts_up "
   [ -s /opt/zapret2/lua/tls-watchdog.lua ] && wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=${wd_ms} "
   opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${obs_hook}${wd_hook}--in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --in-range=-s5556 --out-range=-s34228 --lua-desync=circular:fails=2:time=300:retrans=2:maxseq=16384:nld=3 --in-range=x --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1:strategy=1 --lua-desync=multidisorder:pos=midsld:strategy=1 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=2 --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up:strategy=3 --lua-desync=multisplit:pos=1:${seq_max}:strategy=3
---new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
+--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello ${stun_fake_line}--lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop
---new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000:repeats=6 --lua-desync=multidisorder:pos=midsld
---new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=11
---new --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=2
---new --filter-udp=3478-3481,5349,19294-19344,50000-50050 --filter-l7=stun --payload=stun --lua-desync=fake:blob=fake_default_udp:repeats=2:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
---new --filter-udp=590-600,1400,19294-19344,49152-65535 --out-range=-n2 --lua-desync=fake:blob=0x00:payload=~empty:repeats=10
---new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=sniext+1:seqovl=sniext:seqovl_pattern=fake_default_tls
---new --filter-tcp=80 --filter-l7=http --hostlist=/opt/zapret2/ipset/zapret-hosts-user.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=http_req --lua-desync=http_methodeol --lua-desync=multisplit:pos=host+1"
+--new --filter-tcp=80,443 --filter-l7=http,tls <HOSTLIST> --payload=tls_client_hello ${stun_fake_line}--lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max} --payload=http_req --lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
+--new --filter-udp=443 --filter-l7=quic <HOSTLIST_NOAUTO> --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=11
+--new --filter-tcp=2053,2083,2087,2096,8443 --filter-l7=tls <HOSTLIST> --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_tls}
+--new --filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=${b_disc}:repeats=6"
 
   backup_file /etc/config/zapret2
   uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "80,443,1984,2053,2083,2087,2096,5222,8443"
