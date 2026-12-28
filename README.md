@@ -53,7 +53,7 @@
 - **`15. TG WS Proxy`** из `Zapret-Manager` — `sTGWS` (beta), `SOCKS5 (Go, :2080)`, `Rust (:2443)`, `MTProto (:1443)`
 - **`16. dpi-detector`** — установка, запуск, обновление и удаление
 - **`17. AmneziaWG`** — установка `kmod-amneziawg`, `amneziawg-tools`, `luci-proto-amneziawg`
-- **`S` (Сервис):** обновление пакетов, починка `opkg`/`apk`, проверка `kmod` NFQUEUE, рестарт служб, **FIX для Flow Offloading (`firewall4`)** (`S → 5`), бэкап/восстановление конфигов в `tar.gz` (`S → 6/7`), очистка логов `/var/log/nfqws*.log` (`S → 8`), смена зеркал OpenWrt (`S → 9`)
+- **`S` (Сервис):** обновление пакетов, починка `opkg`/`apk`, проверка `kmod` NFQUEUE, рестарт служб, **FIX для Flow Offloading (`firewall4`)** (`S → 5`), бэкап/восстановление конфигов в `tar.gz` (`S → 6/7`), очистка логов `/var/log/nfqws*.log` (`S → 8`), смена зеркал OpenWrt (`S → 9`), настройка зеркал GitHub (`S → 10`)
 - **`77`:** смена языка интерфейса (`RU` / `EN`)
 - **`88`:** удаление пакетов
 - **`99`:** сброс кэша и самообновление скрипта из `rock12/nfqws-menu-openwrt` с проверкой синтаксиса `sh -n` и целостности
@@ -80,9 +80,23 @@ apk del wget-nossl 2>/dev/null || true
 
 ## Установка и запуск
 
+**Универсальная команда с авто-перебором зеркал (если GitHub заблокирован):**
+```sh
+mkdir -p /etc/nfqws-menu && for u in "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh" "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh"; do wget -O /etc/nfqws-menu/nfqws-menu.sh "$u" 2>/dev/null && grep -q 'SCRIPT_VERSION=' /etc/nfqws-menu/nfqws-menu.sh && break; done && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+```
+
 **Через jsDelivr (предпочтительно):**
 ```sh
 mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+```
+
+**Резервные зеркала (если основной jsDelivr или GitHub не открываются):**
+```sh
+# Через Gcore jsDelivr:
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+
+# Через ghproxy.net:
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 ```
 
 **С GitHub raw:**
