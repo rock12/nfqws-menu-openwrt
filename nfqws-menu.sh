@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.65-openwrt
+# Версия: 1.0.66-openwrt
 
-SCRIPT_VERSION="1.0.65-openwrt"
+SCRIPT_VERSION="1.0.66-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1293,15 +1293,27 @@ zapret2_apply_balanced_preset() {
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_max_ru.bin" /opt/zapret2/files/fake/tls_clienthello_max_ru.bin 2>/dev/null || true
   [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ] || \
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/quic_initial_www_google_com.bin" /opt/zapret2/files/fake/quic_initial_www_google_com.bin 2>/dev/null || true
-  mkdir -p /opt/zapret2/lua
+  mkdir -p /opt/zapret2/lua /opt/zapret2/ipset /tmp/nfqws2-yt-observe
   [ -s /opt/zapret2/lua/tls-watchdog.lua ] || { download_file "${RAW_BASE}/tls-watchdog.lua" /opt/zapret2/lua/tls-watchdog.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/tls-watchdog.lua || true; }
+  [ -s /opt/zapret2/lua/yt-cdn-observe.lua ] || { download_file "${RAW_BASE}/yt-cdn-observe.lua" /opt/zapret2/lua/yt-cdn-observe.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/yt-cdn-observe.lua || true; }
+  [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] || : > /opt/zapret2/ipset/youtube-cdn-ip.list
+  chown daemon /opt/zapret2/ipset/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || true
+  chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
 
   local b_tls="fake_default_tls" b_max="" seq_max="" blobs=""
-  local wd_ms
+  local wd_ms obs_hook=""
   wd_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
   case "$wd_ms" in ''|*[!0-9]*) wd_ms=750 ;; esac
+  if [ -s /opt/zapret2/lua/yt-cdn-observe.lua ]; then
+    blobs="${blobs}--writable=/tmp/nfqws2-yt-observe
+--lua-init=yt_cdn_observe_mode='log_add'
+--lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list'
+--lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua
+"
+    obs_hook="--in-range=a --lua-desync=yt_cdn_observe "
+  fi
   if [ -s /opt/zapret2/lua/tls-watchdog.lua ]; then
-    blobs="--lua-init=@/opt/zapret2/lua/tls-watchdog.lua
+    blobs="${blobs}--lua-init=@/opt/zapret2/lua/tls-watchdog.lua
 "
   fi
   if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
@@ -1321,7 +1333,7 @@ zapret2_apply_balanced_preset() {
 
   local opt wd_hook=""
   [ -s /opt/zapret2/lua/tls-watchdog.lua ] && wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=${wd_ms} "
-  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${wd_hook}--in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --in-range=-s5556 --out-range=-s34228 --lua-desync=circular:fails=2:time=300:retrans=2:maxseq=16384:nld=3 --in-range=x --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1:strategy=1 --lua-desync=multidisorder:pos=midsld:strategy=1 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=2 --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up:strategy=3 --lua-desync=multisplit:pos=1:${seq_max}:strategy=3
+  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${obs_hook}${wd_hook}--in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --in-range=-s5556 --out-range=-s34228 --lua-desync=circular:fails=2:time=300:retrans=2:maxseq=16384:nld=3 --in-range=x --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1:strategy=1 --lua-desync=multidisorder:pos=midsld:strategy=1 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=2 --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up:strategy=3 --lua-desync=multisplit:pos=1:${seq_max}:strategy=3
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000:repeats=6 --lua-desync=multidisorder:pos=midsld
@@ -1339,15 +1351,23 @@ zapret2_apply_balanced_preset() {
   uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
   uci commit zapret2
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
+  if [ -n "$obs_hook" ]; then
+    mkdir -p "$MENU_DIR"
+    : > "${MENU_DIR}/z2_yt_observe"
+  fi
   if [ -n "$wd_hook" ]; then
     mkdir -p "$MENU_DIR"
     : > "${MENU_DIR}/z2_yt_watchdog"
   fi
   [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   if flow_offload_enabled && ! flow_offload_fix_applied; then
-    warn "В /etc/config/firewall включён Flow Offloading — примените FIX в [S → 5], иначе wssize_fixer не сможет восстановить окно для 4K!"
+    if [ "${CLI_MODE:-0}" -eq 0 ] && confirm_yes "Включён Flow Offloading — применить FIX в firewall4 автоматически (нужно для wssize_fixer / 4K)?"; then
+      toggle_flow_offload_fix
+    else
+      warn "В /etc/config/firewall включён Flow Offloading — примените FIX в [S → 5], иначе wssize_fixer не сможет восстановить окно для 4K!"
+    fi
   fi
-  info "Сбалансированный конфиг zapret2 применён (wssize_fixer + KEEPALIVE=443 + tls_watchdog ${wd_ms}мс + tls_max + YouTube QUIC drop + Discord)."
+  info "Сбалансированный конфиг zapret2 применён (yt_cdn_observe + tls_watchdog ${wd_ms}мс + wssize_fixer + KEEPALIVE=443 + tls_max + YouTube QUIC drop + Discord)."
 }
 
 menu_zapret2() {
@@ -6140,6 +6160,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
 Команды:
   1, nfqws       Установка NFQWS / NFQWS2 / Web / DoH
   2, z2, zapret2 Меню zapret2 + LuCI и стратегии Flowseal
+  z2-auto        Автонастройка zapret2 (4K YouTube + Discord + сайты)
   3, apk-fix     Fix подписи apk для OpenWrt 25.xx (CLI + LuCI)
   4, mirrors     Смена зеркал репозиториев OpenWrt (opkg / apk)
   5, strategy    Выбор стратегии (nfqws / nfqws2)
@@ -6169,6 +6190,7 @@ dispatch_choice() {
   case "$1" in
     1|nfqws)             menu_install_nfqws ;;
     2|z2|zapret2)        menu_zapret2 ;;
+    z2-auto|z2-preset)   zapret2_apply_balanced_preset ;;
     3|apk-fix|sigfix)    menu_apk_sig_fix ;;
     4|mirrors|mirror)    menu_openwrt_mirrors ;;
     5|strategy)          menu_strategies ;;
