@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.67-openwrt
+# Версия: 1.0.68-openwrt
 
-SCRIPT_VERSION="1.0.67-openwrt"
+SCRIPT_VERSION="1.0.68-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -3653,7 +3653,13 @@ _z2_strip_yt_observe_opt() {
         for (i = 1; i <= n; i++) {
           p = parts[i]
           gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
-          if (p == "" || p ~ /yt_cdn_observe/ || p ~ /youtube-cdn-ip\.list/) continue
+          if (p == "" || p ~ /--name=yt-cdn-observe/ || p ~ /youtube-cdn-ip\.list/) continue
+          if (p ~ /--lua-desync=yt_cdn_observe/) {
+            gsub(/--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe(:[^[:space:]]+)?[[:space:]]*/, "", p)
+            gsub(/--lua-desync=yt_cdn_observe(:[^[:space:]]+)?[[:space:]]*/, "", p)
+            gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
+            if (p == "") continue
+          }
           out = (out != "") ? (out " --new " p) : p
         }
         print out
@@ -3719,7 +3725,15 @@ _z2_strip_yt_watchdog_opt() {
         for (i = 1; i <= n; i++) {
           p = parts[i]
           gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
-          if (p == "" || p ~ /--name=yt-tls-watchdog/ || p ~ /lua-desync=tls_watchdog/) continue
+          if (p == "" || p ~ /--name=yt-tls-watchdog/) continue
+          if (p ~ /--lua-desync=tls_watchdog/) {
+            gsub(/--payload=all[[:space:]]+/, "", p)
+            gsub(/--in-range=-s5556[[:space:]]+/, "", p)
+            gsub(/--out-range=-s16384[[:space:]]+/, "", p)
+            gsub(/--lua-desync=tls_watchdog(:[^[:space:]]+)?[[:space:]]*/, "", p)
+            gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
+            if (p == "") continue
+          }
           out = (out != "") ? (out " --new " p) : p
         }
         print out
@@ -4042,7 +4056,7 @@ _yt_toggle_cdn_observer() {
     if [ -f "$n2_conf" ]; then
       backup_file "$n2_conf"
       awk '/^# BEGIN nfqws-menu YT-Observe/{skip=1;next}/^# END nfqws-menu YT-Observe/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_obs.tmp" && mv -f "${MENU_TMPDIR}/n2_obs.tmp" "$n2_conf"
-      sed -i 's|--writable=/tmp/nfqws2-yt-observe ||g; s|--lua-init=yt_cdn_observe_mode='\''log_add'\'' ||g; s|--lua-init=yt_cdn_list_path='\''[^'\'']*'\'' ||g; s|--lua-init=@/etc/nfqws2/lua/yt-cdn-observe\.lua ||g' "$n2_conf" 2>/dev/null || true
+      sed -i -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_observe_mode='\''log_add'\''[[:space:]]*||g; s|--lua-init=yt_cdn_list_path='\''[^'\'']*'\''[[:space:]]*||g; s|--lua-init=@/etc/nfqws2/lua/yt-cdn-observe\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
       _trim_trailing_blank_lines "$n2_conf"
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
@@ -4063,8 +4077,14 @@ _yt_toggle_cdn_observer() {
   fi
 
   if ! download_file "$obs_url" "$tmp_lua" || [ ! -s "$tmp_lua" ]; then
-    error "Не удалось скачать yt-cdn-observe.lua."
-    return 1
+    if [ -s /opt/zapret2/lua/yt-cdn-observe.lua ]; then
+      cp -f /opt/zapret2/lua/yt-cdn-observe.lua "$tmp_lua"
+    elif [ -s /etc/nfqws2/lua/yt-cdn-observe.lua ]; then
+      cp -f /etc/nfqws2/lua/yt-cdn-observe.lua "$tmp_lua"
+    else
+      error "Не удалось скачать yt-cdn-observe.lua."
+      return 1
+    fi
   fi
 
   if [ -f "$n2_conf" ]; then
@@ -4150,6 +4170,7 @@ _yt_toggle_tls_watchdog() {
 
   local cur_ms
   cur_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
+  case "$cur_ms" in ''|*[!0-9]*) cur_ms=750 ;; esac
   echo
   printf '%s\n' "${BOLD}── Fail-fast для зависших GGC (tls-watchdog.lua) ──${NC}"
   printf "  Текущий статус: %s\n\n" "$([ "$is_on" -eq 1 ] && printf '%sвключён (%s мс)%s' "$GREEN" "$cur_ms" "$NC" || printf '%sвыключен%s' "$DIM" "$NC")"
@@ -4169,8 +4190,8 @@ _yt_toggle_tls_watchdog() {
       info "Замер TLS рукопожатия (time_appconnect) до рабочих GGC-кэшей..."
       local h t_sec t_ms max_ms=0
       for h in rr1---sn-gvnuxaxjvh-3gg6.googlevideo.com rr2---sn-gvnuxaxjvh-xnal.googlevideo.com rr1---sn-gvnuxaxjvh-o8ge.googlevideo.com rr4---sn-4g5e6nze.googlevideo.com rr5---sn-n8v7knez.googlevideo.com; do
-        t_sec=$(curl -4 -sS -o /dev/null -w '%{time_appconnect}' --connect-timeout 2 --max-time 3 "https://${h}/" 2>/dev/null || echo "0")
-        t_ms=$(printf '%s' "$t_sec" | awk '{ printf "%d", ($1 + 0) * 1000 }')
+        t_sec=$(curl -4 -sS -o /dev/null -w '%{time_appconnect}' --connect-timeout 2 --max-time 3 "https://${h}/" 2>/dev/null) || t_sec="0"
+        t_ms=$(printf '%s' "$t_sec" | awk 'NR == 1 { printf "%d", ($1 + 0) * 1000; exit }')
         if [ "$t_ms" -gt 0 ] 2>/dev/null; then
           printf "  %s: %d мс\n" "$h" "$t_ms"
           [ "$t_ms" -gt "$max_ms" ] && max_ms="$t_ms"
@@ -4193,7 +4214,7 @@ _yt_toggle_tls_watchdog() {
       if [ -f "$n2_conf" ]; then
         backup_file "$n2_conf"
         awk '/^# BEGIN nfqws-menu YT-Watchdog/{skip=1;next}/^# END nfqws-menu YT-Watchdog/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_wd.tmp" && mv -f "${MENU_TMPDIR}/n2_wd.tmp" "$n2_conf"
-        sed -i 's|--lua-init=@/etc/nfqws2/lua/tls-watchdog\.lua ||g' "$n2_conf" 2>/dev/null || true
+        sed -i -E 's|--lua-init=@/etc/nfqws2/lua/tls-watchdog\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
         _trim_trailing_blank_lines "$n2_conf"
         service_restart /etc/init.d/nfqws2-keenetic
         applied=1
@@ -4220,8 +4241,14 @@ _yt_toggle_tls_watchdog() {
   printf '%s\n' "$wd_ms" > "${MENU_DIR}/z2_yt_watchdog_ms"
 
   if ! download_file "$wd_url" "$tmp_lua" || [ ! -s "$tmp_lua" ]; then
-    error "Не удалось скачать tls-watchdog.lua."
-    return 1
+    if [ -s /opt/zapret2/lua/tls-watchdog.lua ]; then
+      cp -f /opt/zapret2/lua/tls-watchdog.lua "$tmp_lua"
+    elif [ -s /etc/nfqws2/lua/tls-watchdog.lua ]; then
+      cp -f /etc/nfqws2/lua/tls-watchdog.lua "$tmp_lua"
+    else
+      error "Не удалось скачать tls-watchdog.lua."
+      return 1
+    fi
   fi
 
   if [ -f "$n2_conf" ]; then
@@ -4277,6 +4304,50 @@ EOF
   fi
 }
 
+_is_valid_ipv4() {
+  local ip="$1" o1 o2 o3 o4 rest
+  case "$ip" in
+    ''|*[!0-9.]*|.*|*.|*..*) return 1 ;;
+  esac
+  IFS=. read -r o1 o2 o3 o4 rest <<EOF
+$ip
+EOF
+  [ -n "$o1" ] && [ -n "$o2" ] && [ -n "$o3" ] && [ -n "$o4" ] && [ -z "$rest" ] || return 1
+  for o1 in "$o1" "$o2" "$o3" "$o4"; do
+    case "$o1" in ''|*[!0-9]*|0[0-9]*) return 1 ;; esac
+    [ "$o1" -ge 0 ] 2>/dev/null && [ "$o1" -le 255 ] 2>/dev/null || return 1
+  done
+  return 0
+}
+
+_yt_apply_ggc_nft() {
+  local ip_list="$1" nft_file="$2" ips="" line
+  while IFS= read -r line; do
+    _is_valid_ipv4 "$line" || continue
+    ips="${ips}${ips:+, }${line}"
+  done < "$ip_list"
+  if [ -z "$ips" ]; then
+    rm -f "$nft_file"
+    fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+    info "Список заблокированных GGC IP пуст — правило nftables удалено."
+    return 0
+  fi
+  cat > "$nft_file" <<EOF
+chain ggc_block_fwd {
+	type filter hook forward priority filter - 5; policy accept;
+	ip daddr { ${ips} } tcp dport 443 counter reject with tcp reset
+	ip daddr { ${ips} } udp dport 443 counter reject with icmp port-unreachable
+}
+EOF
+  if fw4 check >/dev/null 2>&1; then
+    fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
+    info "Блокировка GGC IP применена (${ips}) — мгновенный TCP RST при обращении."
+  else
+    rm -f "$nft_file"
+    error "Ошибка проверки fw4 check — правило удалено."
+  fi
+}
+
 _yt_menu_ggc_nft_block() {
   local nft_file="/etc/nftables.d/99-ggc-block.nft"
   local ip_list="${MENU_DIR}/ggc_block_ips.txt"
@@ -4287,34 +4358,9 @@ _yt_menu_ggc_nft_block() {
   mkdir -p "$MENU_DIR"
   touch "$ip_list"
 
-  _yt_apply_ggc_nft() {
-    local ips="" ip
-    ips=$(grep -oE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' "$ip_list" 2>/dev/null | sort -u | tr '\n' ',' | sed 's/,$//; s/,/, /g')
-    if [ -z "$ips" ]; then
-      rm -f "$nft_file"
-      fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
-      info "Список заблокированных GGC IP пуст — правило nftables удалено."
-      return 0
-    fi
-    cat > "$nft_file" <<EOF
-chain ggc_block_fwd {
-	type filter hook forward priority filter - 5; policy accept;
-	ip daddr { ${ips} } tcp dport 443 counter reject with tcp reset
-	ip daddr { ${ips} } udp dport 443 counter reject with icmp port-unreachable
-}
-EOF
-    if fw4 check >/dev/null 2>&1; then
-      fw4 restart >/dev/null 2>&1 || /etc/init.d/firewall restart >/dev/null 2>&1 || true
-      info "Блокировка GGC IP применена (${ips}) — мгновенный TCP RST при обращении."
-    else
-      rm -f "$nft_file"
-      error "Ошибка проверки fw4 check — правило удалено."
-    fi
-  }
-
   while :; do
     local cnt=0
-    cnt=$(grep -cE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' "$ip_list" 2>/dev/null || echo 0)
+    cnt=$(grep -cE '^([0-9]{1,3}\.){3}[0-9]{1,3}$' "$ip_list" 2>/dev/null) || cnt=0
     echo
     printf '%s\n' "${BOLD}── Блокировка мёртвых GGC IP в nftables (TCP RST) ──${NC}"
     printf "  Файл: %s (%s IP)\n" "$nft_file" "${CYAN}${cnt}${NC}"
@@ -4336,6 +4382,7 @@ EOF
           continue
         fi
         for cand in $(grep -E 'no_tls_reply_seen|auto_added' "$obs_log" 2>/dev/null | grep -oE 'ip=([0-9]{1,3}\.){3}[0-9]{1,3}' | cut -d= -f2 | sort -u); do
+          _is_valid_ipv4 "$cand" || continue
           if ! grep -qxF "$cand" "$ip_list" 2>/dev/null; then
             printf '%s\n' "$cand" >> "$ip_list"
             added=$((added + 1))
@@ -4343,7 +4390,7 @@ EOF
         done
         if [ "$added" -gt 0 ]; then
           info "Добавлено ${added} IP из лога наблюдателя."
-          _yt_apply_ggc_nft
+          _yt_apply_ggc_nft "$ip_list" "$nft_file"
         else
           info "Новых проблемных IP в логе не найдено."
         fi
@@ -4354,21 +4401,19 @@ EOF
         local raw_ips item added=0
         raw_ips=$(printf '%s' "$CHOICE" | tr ',;' '  ')
         for item in $raw_ips; do
-          case "$item" in
-            [0-9]*.[0-9]*.[0-9]*.[0-9]*)
-              if ! grep -qxF "$item" "$ip_list" 2>/dev/null; then
-                printf '%s\n' "$item" >> "$ip_list"
-                added=$((added + 1))
-              fi
-              ;;
-          esac
+          if _is_valid_ipv4 "$item"; then
+            if ! grep -qxF "$item" "$ip_list" 2>/dev/null; then
+              printf '%s\n' "$item" >> "$ip_list"
+              added=$((added + 1))
+            fi
+          fi
         done
-        [ "$added" -gt 0 ] && _yt_apply_ggc_nft || warn "Не распознано ни одного нового IPv4."
+        [ "$added" -gt 0 ] && _yt_apply_ggc_nft "$ip_list" "$nft_file" || warn "Не распознано ни одного нового IPv4."
         pause
         ;;
       3)
         : > "$ip_list"
-        _yt_apply_ggc_nft
+        _yt_apply_ggc_nft "$ip_list" "$nft_file"
         pause
         ;;
       0|00|"") return 0 ;;
@@ -4383,7 +4428,7 @@ menu_youtube_ggc_fix() {
   while :; do
     local quic_st="${DIM}выключен${NC}" ggc_cnt=0 doh_st="${DIM}не установлен${NC}" yt_prof="${DIM}выключен${NC}"
     [ -f "$quic_nft" ] && quic_st="${GREEN}включён (UDP/443 → reject)${NC}"
-    [ -f "$ggc_conf" ] && ggc_cnt=$(grep -c '^address=/' "$ggc_conf" 2>/dev/null || echo 0)
+    [ -f "$ggc_conf" ] && { ggc_cnt=$(grep -c '^address=/' "$ggc_conf" 2>/dev/null) || ggc_cnt=0; }
     if pkg_is_installed "https-dns-proxy" || [ -x /etc/init.d/https-dns-proxy ]; then
       pidof https-dns-proxy >/dev/null 2>&1 && doh_st="${GREEN}активен ($(doh_proxy_status))${NC}" || doh_st="${YELLOW}остановлен${NC}"
     fi
@@ -4414,9 +4459,11 @@ menu_youtube_ggc_fix() {
       obs_st="${GREEN}включён (поймано IP: ${obs_cnt})${NC}"
     fi
 
-    local wd_st="${DIM}выключен${NC}"
+    local wd_st="${DIM}выключен${NC}" wd_cur_ms
     if grep -q '# BEGIN nfqws-menu YT-Watchdog' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
-      wd_st="${GREEN}включён (RST через 750мс при зависании)${NC}"
+      wd_cur_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
+      case "$wd_cur_ms" in ''|*[!0-9]*) wd_cur_ms=750 ;; esac
+      wd_st="${GREEN}включён (RST через ${wd_cur_ms}мс при зависании)${NC}"
     fi
 
     echo

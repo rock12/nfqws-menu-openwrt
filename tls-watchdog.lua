@@ -32,8 +32,11 @@ function tls_watchdog(ctx, desync)
 			rst_dis.tcp.options = {}
 			if rst_dis.ip then
 				rst_dis.ip.ip_ttl = 64
+			elseif rst_dis.ip6 then
+				rst_dis.ip6.ip6_hlim = 64
 			end
-			local timeout_ms = tonumber(desync.arg.timeout) or 500
+			local timeout_ms = tonumber(desync.arg.timeout)
+			if not timeout_ms or timeout_ms <= 0 then timeout_ms = 500 end
 			if b_debug then DLOG("tls_watchdog: armed "..key.." timeout="..timeout_ms.."ms") end
 			timer_set(key, "tls_watchdog_fire", timeout_ms, true, {dis = rst_dis, opts = {fwmark = desync.fwmark}})
 		end
