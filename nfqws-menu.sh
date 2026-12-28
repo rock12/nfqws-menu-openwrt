@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.63-openwrt
+# Версия: 1.0.64-openwrt
 
-SCRIPT_VERSION="1.0.63-openwrt"
+SCRIPT_VERSION="1.0.64-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1291,8 +1291,14 @@ zapret2_apply_balanced_preset() {
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin 2>/dev/null || true
   [ -s /opt/zapret2/files/fake/quic_initial_www_google_com.bin ] || \
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/quic_initial_www_google_com.bin" /opt/zapret2/files/fake/quic_initial_www_google_com.bin 2>/dev/null || true
+  mkdir -p /opt/zapret2/lua
+  [ -s /opt/zapret2/lua/tls-watchdog.lua ] || { download_file "${RAW_BASE}/tls-watchdog.lua" /opt/zapret2/lua/tls-watchdog.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/tls-watchdog.lua || true; }
 
   local b_tls="fake_default_tls" b_quic="fake_default_quic" blobs=""
+  if [ -s /opt/zapret2/lua/tls-watchdog.lua ]; then
+    blobs="--lua-init=@/opt/zapret2/lua/tls-watchdog.lua
+"
+  fi
   if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
     b_tls="yt_google"
     blobs="${blobs}--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin
@@ -1304,10 +1310,11 @@ zapret2_apply_balanced_preset() {
 "
   fi
 
-  local opt
-  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:repeats=2:tcp_md5:tcp_seq=-10000:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:tcp_seq=-10000:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4
---new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:tls_mod=rnd,rndsni,padencap --lua-desync=multidisorder:pos=1,midsld
---new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=6:ip_autottl=-1,3-12:ip6_autottl=-1,3-12
+  local opt wd_hook=""
+  [ -s /opt/zapret2/lua/tls-watchdog.lua ] && wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=750 --in-range=x --out-range=a "
+  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${wd_hook}--in-range=-s5556 --out-range=-s34228 --lua-desync=circular:fails=2:time=300:retrans=2:maxseq=16384:nld=3 --in-range=x --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1:strategy=1 --lua-desync=multidisorder:pos=midsld:strategy=1 --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:tcp_ts=-600000:tcp_ts_up:repeats=1:ip_id=rnd:strategy=2 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=2 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=3
+--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1 --lua-desync=multidisorder:pos=midsld
+--new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=1:ip_id=rnd
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=tls_client_hello --lua-desync=fake:blob=fake_default_tls:tcp_md5:tcp_seq=-10000:repeats=6 --lua-desync=multidisorder:pos=midsld
 --new --filter-udp=443 --filter-l7=quic --hostlist=/opt/zapret2/ipset/zapret-hosts-discord.txt --payload=quic_initial --lua-desync=fake:blob=fake_default_quic:repeats=11
 --new --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=0x00000000000000000000000000000000:repeats=2
@@ -1322,6 +1329,10 @@ zapret2_apply_balanced_preset() {
   uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
   uci commit zapret2
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
+  if [ -n "$wd_hook" ]; then
+    mkdir -p "$MENU_DIR"
+    : > "${MENU_DIR}/z2_yt_watchdog"
+  fi
   [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   info "Сбалансированный конфиг zapret2 применён (видеопоток YouTube, интерфейс, QUIC для телефонов, Discord и общие сайты разделены)."
 }
@@ -3649,7 +3660,7 @@ _z2_add_yt_watchdog_opt() {
   globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
   rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   wd_init="--lua-init=@/opt/zapret2/lua/tls-watchdog.lua"
-  wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=500 --in-range=x --out-range=a"
+  wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=750 --in-range=x --out-range=a"
   if printf '%s' "$rest" | grep -q 'googlevideo\.com'; then
     rest=$(printf '%s' "$rest" | awk -v hook="$wd_hook" '
       {
@@ -4070,7 +4081,7 @@ _yt_toggle_tls_watchdog() {
       [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
       applied=1
     fi
-    [ "$applied" -eq 1 ] && info "Fail-fast 500ms для зависших GGC (tls-watchdog.lua) отключён." || info "tls-watchdog не был включён."
+    [ "$applied" -eq 1 ] && info "Fail-fast 750ms для зависших GGC (tls-watchdog.lua) отключён." || info "tls-watchdog не был включён."
     return 0
   fi
 
@@ -4095,7 +4106,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com
 --payload=all
 --in-range=-s5556 --out-range=-s16384
---lua-desync=tls_watchdog:timeout=500
+--lua-desync=tls_watchdog:timeout=750
 --in-range=x --out-range=a
 --payload=tls_client_hello
 --lua-desync=fake:blob=fake_default_tls:tls_mod=rnd,rndsni,padencap:repeats=1
@@ -4123,7 +4134,7 @@ EOF
   fi
 
   if [ "$applied" -eq 1 ]; then
-    info "Fail-fast 500ms для зависших GGC (tls-watchdog.lua) включён!"
+    info "Fail-fast 750ms для зависших GGC (tls-watchdog.lua) включён!"
   else
     warn "Не найден установленный nfqws2-keenetic или zapret2."
   fi
@@ -4168,7 +4179,7 @@ menu_youtube_ggc_fix() {
 
     local wd_st="${DIM}выключен${NC}"
     if grep -q '# BEGIN nfqws-menu YT-Watchdog' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
-      wd_st="${GREEN}включён (RST через 500мс при зависании)${NC}"
+      wd_st="${GREEN}включён (RST через 750мс при зависании)${NC}"
     fi
 
     echo
@@ -4192,7 +4203,7 @@ menu_youtube_ggc_fix() {
     echo " 10) Отключить кастомный профиль YouTube (откат)"
     echo " 11) Отключить/включить IPv6 в LAN (RA/DHCPv6 — фикс обрывов на Smart TV)"
     echo " 12) Включить/выключить автонаблюдатель YouTube CDN (yt-cdn-observe.lua)"
-    echo " 13) Включить/выключить fail-fast 500ms для зависших GGC (tls-watchdog.lua)"
+    echo " 13) Включить/выключить fail-fast 750ms для зависших GGC (tls-watchdog.lua)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
