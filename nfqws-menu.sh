@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.68-openwrt
+# Версия: 1.0.69-openwrt
 
-SCRIPT_VERSION="1.0.68-openwrt"
+SCRIPT_VERSION="1.0.69-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -468,7 +468,20 @@ detect_openwrt_info
 # HTTP клиент + зеркала GitHub
 # ---------------------------------------------------------------------------
 github_alt_urls() {
-  local url="$1" rest path user repo branch rel
+  local url="$1" rest user repo branch rel mode="" pfx=""
+  [ -f "${MENU_DIR}/gh_mirror_mode" ] && mode=$(cat "${MENU_DIR}/gh_mirror_mode" 2>/dev/null || true)
+  case "$mode" in
+    proxy:https://*|proxy:http://*)
+      pfx="${mode#proxy:}"
+      case "$pfx" in */) ;; *) pfx="${pfx}/" ;; esac
+      case "$url" in
+        https://raw.githubusercontent.com/*|https://github.com/*|https://api.github.com/*)
+          printf '%s\n' "${pfx}${url}"
+          ;;
+      esac
+      ;;
+  esac
+
   case "$url" in
     https://raw.githubusercontent.com/*)
       rest="${url#https://raw.githubusercontent.com/}"
@@ -479,17 +492,41 @@ github_alt_urls() {
         refs/tags/*)  rest="${rest#refs/tags/}" ;;
       esac
       branch="${rest%%/*}"; rel="${rest#*/}"
-      printf '%s\n' \
-        "$url" \
-        "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
-        "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
-        "https://ghproxy.net/${url}"
+      if [ "$mode" = "cdn_first" ]; then
+        printf '%s\n' \
+          "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://gcore.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://testingcf.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://ghproxy.net/${url}" \
+          "$url"
+      elif [ "$mode" = "ghproxy_first" ]; then
+        printf '%s\n' \
+          "https://ghproxy.net/${url}" \
+          "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://gcore.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "$url"
+      else
+        printf '%s\n' \
+          "$url" \
+          "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://gcore.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://testingcf.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://ghproxy.net/${url}"
+      fi
       ;;
-    https://github.com/*/releases/download/*)
-      printf '%s\n' \
-        "$url" \
-        "https://ghproxy.net/${url}" \
-        "https://mirror.ghproxy.com/${url}"
+    https://github.com/*|https://api.github.com/*)
+      if [ "$mode" = "ghproxy_first" ] || [ "$mode" = "cdn_first" ]; then
+        printf '%s\n' \
+          "https://ghproxy.net/${url}" \
+          "$url"
+      else
+        printf '%s\n' \
+          "$url" \
+          "https://ghproxy.net/${url}"
+      fi
       ;;
     *)
       printf '%s\n' "$url"
@@ -5833,6 +5870,84 @@ menu_openwrt_mirrors() {
   done
 }
 
+menu_github_mirrors() {
+  mkdir -p "$MENU_DIR"
+  while :; do
+    local mode="" desc="Авто (GitHub → jsDelivr → ghproxy.net)"
+    [ -f "${MENU_DIR}/gh_mirror_mode" ] && mode=$(cat "${MENU_DIR}/gh_mirror_mode" 2>/dev/null || true)
+    case "$mode" in
+      cdn_first)     desc="${GREEN}CDN/Зеркала первыми (jsDelivr → ghproxy → GitHub)${NC}" ;;
+      ghproxy_first) desc="${GREEN}ghproxy.net первым (для API, релизов и raw)${NC}" ;;
+      proxy:*)       desc="${CYAN}Свой прокси: ${mode#proxy:}${NC}" ;;
+    esac
+    echo
+    printf '%s\n' "${BOLD}── Зеркала GitHub (резерв на случай блокировки) ──${NC}"
+    printf "  Текущий режим: %s\n\n" "$desc"
+    echo "  1) Авто: прямой GitHub → jsDelivr (cdn/gcore/fastly/testingcf) → ghproxy.net"
+    echo "  2) Сначала зеркала: jsDelivr → ghproxy.net → GitHub (быстрее при блоке GitHub)"
+    echo "  3) Через ghproxy.net первым (работает и для релизов/API)"
+    echo "  4) Указать свой прокси/зеркало (например, свой Cloudflare Worker)"
+    echo "  5) Проверить доступность GitHub и всех зеркал сейчас"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        rm -f "${MENU_DIR}/gh_mirror_mode"
+        info "Режим зеркал GitHub: Авто."
+        pause
+        ;;
+      2)
+        printf 'cdn_first\n' > "${MENU_DIR}/gh_mirror_mode"
+        info "Режим зеркал GitHub: сначала jsDelivr/зеркала."
+        pause
+        ;;
+      3)
+        printf 'ghproxy_first\n' > "${MENU_DIR}/gh_mirror_mode"
+        info "Режим зеркал GitHub: ghproxy.net первым."
+        pause
+        ;;
+      4)
+        read_menu "Введите префикс прокси (например https://my-gh.workers.dev/): " || continue
+        local pfx
+        pfx=$(printf '%s' "$CHOICE" | tr -d ' \t\r\n')
+        case "$pfx" in
+          http://*|https://*)
+            case "$pfx" in */) ;; *) pfx="${pfx}/" ;; esac
+            printf 'proxy:%s\n' "$pfx" > "${MENU_DIR}/gh_mirror_mode"
+            info "Установлено прокси-зеркало: ${pfx}"
+            ;;
+          "") ;;
+          *) error "URL должен начинаться с http:// или https://" ;;
+        esac
+        pause
+        ;;
+      5)
+        info "Проверка доступности GitHub и зеркал..."
+        local tu code
+        for tu in \
+          "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/tls-watchdog.lua" \
+          "https://api.github.com/repos/rock12/nfqws-menu-openwrt/commits/main" \
+          "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
+          "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
+          "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
+          "https://testingcf.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
+          "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/tls-watchdog.lua"
+        do
+          code=$(curl -sI -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 5 "$tu" 2>/dev/null || echo "000")
+          if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ]; then
+            printf "  %s[ OK ]%s (%s) %s\n" "$GREEN" "$NC" "$code" "$tu"
+          else
+            printf "  %s[FAIL]%s (%s) %s\n" "$RED" "$NC" "$code" "$tu"
+          fi
+        done
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
 menu_service() {
   local fo_lbl avail_mb p
   while :; do
@@ -5853,6 +5968,7 @@ menu_service() {
     echo "  7) Восстановить конфиги из бэкапа (tar.gz)"
     echo "  8) Очистить логи в RAM (/var/log/nfqws*.log)"
     echo "  9) Смена зеркал репозиториев OpenWrt"
+    echo " 10) Зеркала GitHub (резерв на случай блокировки)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -5898,6 +6014,7 @@ menu_service() {
       7) menu_restore_all; pause ;;
       8) menu_clear_logs; pause ;;
       9) menu_openwrt_mirrors ;;
+      10) menu_github_mirrors ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
