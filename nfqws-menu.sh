@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.75-openwrt
+# Версия: 1.0.76-openwrt
 
-SCRIPT_VERSION="1.0.75-openwrt"
+SCRIPT_VERSION="1.0.76-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4618,6 +4618,329 @@ _yt_menu_ggc_nft_block() {
   done
 }
 
+WARP_WATCHDOG_BIN="/usr/bin/warp-watchdog.sh"
+WARP_GGC_DEFAULT_SUBNETS="74.125.0.0/16 173.194.0.0/16 172.217.0.0/16"
+
+_warp_find_iface() {
+  local ifc=""
+  if command -v uci >/dev/null 2>&1; then
+    [ -n "$(uci -q get network.warp 2>/dev/null)" ] && { echo "warp"; return 0; }
+    ifc=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)\.proto=['\"]\?\(amneziawg\|wireguard\)['\"]\?$/\1/p" | head -n 1)
+  fi
+  echo "${ifc:-warp}"
+}
+
+_warp_find_peer_section() {
+  local ifc="$1" peer=""
+  [ -z "$ifc" ] && return 1
+  if command -v uci >/dev/null 2>&1; then
+    [ -n "$(uci -q get "network.${ifc}_peer" 2>/dev/null)" ] && { echo "${ifc}_peer"; return 0; }
+    peer=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=\(amneziawg\|wireguard\)_${ifc}$/\1/p" | head -n 1)
+    [ -n "$peer" ] && { echo "$peer"; return 0; }
+    peer=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=\(amneziawg\|wireguard\)_[^.]*$/\1/p" | head -n 1)
+  fi
+  echo "$peer"
+}
+
+_warp_ggc_routes_count() {
+  local cnt=0
+  if command -v uci >/dev/null 2>&1; then
+    cnt=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null || echo 0)
+  fi
+  echo "${cnt:-0}"
+}
+
+_warp_watchdog_enabled() {
+  [ -x "$WARP_WATCHDOG_BIN" ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null
+}
+
+_warp_ensure_fw_zone() {
+  local ifc="$1" z_idx=""
+  command -v uci >/dev/null 2>&1 || return 0
+  z_idx=$(uci show firewall 2>/dev/null | sed -n "s/^firewall\.\([^.]*\)\.name=['\"]wan['\"].*/\1/p" | head -n 1)
+  if [ -n "$z_idx" ] && ! uci get "firewall.${z_idx}.network" 2>/dev/null | grep -qE "(^|[[:space:]])${ifc}([[:space:]]|$)"; then
+    uci add_list "firewall.${z_idx}.network=${ifc}"
+    uci commit firewall
+    /etc/init.d/firewall reload >/dev/null 2>&1 || true
+    info "Интерфейс '${ifc}' добавлен в зону firewall 'wan' (NAT)."
+  fi
+}
+
+_warp_apply_ggc_routes() {
+  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr
+  command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
+  if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
+    error "Интерфейс '${ifc}' не найден в /etc/config/network. Сначала настройте WARP в меню [8 → 5]."
+    return 1
+  fi
+  peer=$(_warp_find_peer_section "$ifc")
+  if [ -n "$peer" ] && [ "$(uci -q get "network.${peer}.route_allowed_ips" 2>/dev/null)" = "1" ]; then
+    uci set "network.${peer}.route_allowed_ips=0"
+    warn "Для '${peer}' выставлен route_allowed_ips=0 (чтобы через WARP шли только зарубежные GGC, а остальное — через nfqws/zapret2)."
+  fi
+  for sec in $(uci show network 2>/dev/null | sed -n 's/^network\.\(warp_r[0-9]*\)=route$/\1/p'); do
+    uci -q delete "network.${sec}" || true
+  done
+  for cidr in $subnets; do
+    case "$cidr" in
+      *.*.*.*/*|*.*.*.*)
+        i=$((i + 1))
+        uci set "network.warp_r${i}=route"
+        uci set "network.warp_r${i}.interface=${ifc}"
+        uci set "network.warp_r${i}.target=${cidr}"
+        ;;
+    esac
+  done
+  if [ "$i" -eq 0 ]; then
+    error "Не задано ни одной корректной подсети."
+    return 1
+  fi
+  uci commit network
+  _warp_ensure_fw_zone "$ifc"
+  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ifup "$ifc" >/dev/null 2>&1 || true
+  info "Маршруты зарубежных GGC (${i} шт.) через '${ifc}' применены: ${subnets}"
+}
+
+_warp_remove_ggc_routes() {
+  local sec removed=0
+  command -v uci >/dev/null 2>&1 || return 0
+  for sec in $(uci show network 2>/dev/null | sed -n 's/^network\.\(warp_r[0-9]*\)=route$/\1/p'); do
+    uci -q delete "network.${sec}" && removed=$((removed + 1)) || true
+  done
+  if [ "$removed" -gt 0 ]; then
+    uci commit network
+    /etc/init.d/network reload >/dev/null 2>&1 || true
+    info "Удалено маршрутов WARP GGC: ${removed} шт."
+  else
+    info "Маршруты WARP GGC не найдены."
+  fi
+}
+
+_warp_install_watchdog() {
+  local ifc="$1" peer scan_bin=""
+  peer=$(_warp_find_peer_section "$ifc")
+  if [ -z "$peer" ]; then
+    error "Не найдена peer-секция для интерфейса '${ifc}' в /etc/config/network."
+    return 1
+  fi
+  if [ -x /usr/bin/warpscout ]; then
+    scan_bin="/usr/bin/warpscout"
+  elif [ -x /usr/bin/rrws ]; then
+    scan_bin="/usr/bin/rrws"
+  else
+    error "Не найден сканер warpscout (/usr/bin/warpscout). Сначала установите его в меню [8 → 1]."
+    return 1
+  fi
+
+  cat > "$WARP_WATCHDOG_BIN" <<EOF
+#!/bin/sh
+# Автомониторинг и замена endpoint для WARP (${ifc}/${peer})
+
+LOCK="/var/run/warp-watchdog.lock"
+if [ -f "\$LOCK" ]; then
+  OLD_PID=\$(cat "\$LOCK" 2>/dev/null)
+  if [ -n "\$OLD_PID" ] && kill -0 "\$OLD_PID" 2>/dev/null; then
+    exit 0
+  fi
+fi
+echo \$\$ > "\$LOCK"
+trap 'rm -f "\$LOCK"' EXIT
+
+IFACE="${ifc}"
+PEER="${peer}"
+SCAN_BIN="${scan_bin}"
+
+check_warp() {
+  curl -4 -fsS --interface "\$IFACE" --max-time 5 -o /dev/null "https://www.gstatic.com/generate_204" 2>/dev/null || \
+  curl -4 -fsS --interface "\$IFACE" --max-time 5 -o /dev/null "https://1.0.0.1/cdn-cgi/trace" 2>/dev/null
+}
+
+if check_warp; then
+  exit 0
+fi
+
+sleep 3
+if check_warp; then
+  exit 0
+fi
+
+[ -x "\$SCAN_BIN" ] || { logger -t warp-watchdog "Scanner not found: \$SCAN_BIN"; exit 1; }
+logger -t warp-watchdog "WARP endpoint unreachable on \$IFACE, scanning for a new endpoint..."
+
+PROTO=\$(uci -q get "network.\${IFACE}.proto")
+I1=\$(uci -q get "network.\${IFACE}.awg_i1")
+cd /tmp || exit 1
+if [ "\$PROTO" = "amneziawg" ]; then
+  if [ -n "\$I1" ]; then
+    BEST=\$("\$SCAN_BIN" scan -proto awg -no-report -i1 "\$I1" -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
+  else
+    BEST=\$("\$SCAN_BIN" scan -proto awg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
+  fi
+else
+  BEST=\$("\$SCAN_BIN" scan -proto wg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
+fi
+
+if [ -z "\$BEST" ]; then
+  logger -t warp-watchdog "Scan failed: no working endpoint found"
+  exit 1
+fi
+
+NEW_IP="\${BEST%:*}"
+NEW_PORT="\${BEST##*:}"
+CUR_IP=\$(uci -q get "network.\${PEER}.endpoint_host")
+CUR_PORT=\$(uci -q get "network.\${PEER}.endpoint_port")
+
+if [ "\$NEW_IP" = "\$CUR_IP" ] && [ "\$NEW_PORT" = "\$CUR_PORT" ]; then
+  logger -t warp-watchdog "Best endpoint unchanged (\$BEST), restarting \$IFACE"
+  ifup "\$IFACE" >/dev/null 2>&1
+  exit 0
+fi
+
+uci set "network.\${PEER}.endpoint_host=\$NEW_IP"
+uci set "network.\${PEER}.endpoint_port=\$NEW_PORT"
+uci commit network
+ifup "\$IFACE" >/dev/null 2>&1
+logger -t warp-watchdog "Switched WARP endpoint from \${CUR_IP}:\${CUR_PORT} to \${NEW_IP}:\${NEW_PORT}"
+EOF
+  chmod 755 "$WARP_WATCHDOG_BIN"
+
+  mkdir -p /etc/crontabs
+  touch /etc/crontabs/root
+  if grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
+    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" && mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
+  fi
+  echo "*/5 * * * * ${WARP_WATCHDOG_BIN}" >> /etc/crontabs/root
+  chmod 600 /etc/crontabs/root 2>/dev/null || true
+  /etc/init.d/cron enable >/dev/null 2>&1 || true
+  /etc/init.d/cron restart >/dev/null 2>&1 || true
+  info "WARP Watchdog установлен (${WARP_WATCHDOG_BIN}) и добавлен в cron (проверка каждые 5 минут)."
+}
+
+_warp_remove_watchdog() {
+  rm -f "$WARP_WATCHDOG_BIN" /var/run/warp-watchdog.lock 2>/dev/null || true
+  if [ -f /etc/crontabs/root ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
+    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" && mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
+    /etc/init.d/cron restart >/dev/null 2>&1 || true
+  fi
+  info "WARP Watchdog отключён и удалён из cron."
+}
+
+menu_warp_ggc_routing() {
+  local ifc
+  ifc=$(_warp_find_iface)
+  while :; do
+    local peer="" ep="—" rai="—" r_cnt=0 wd_st="${DIM}выключен${NC}" if_st="${RED}не найден${NC}" scan_st="${RED}нет${NC}"
+    if [ -n "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
+      if ip link show "$ifc" >/dev/null 2>&1; then
+        if_st="${GREEN}${ifc} (UP)${NC}"
+      else
+        if_st="${YELLOW}${ifc} (DOWN)${NC}"
+      fi
+      peer=$(_warp_find_peer_section "$ifc")
+      if [ -n "$peer" ]; then
+        ep="$(uci -q get "network.${peer}.endpoint_host" || echo '?'):$(uci -q get "network.${peer}.endpoint_port" || echo '?')"
+        rai="$(uci -q get "network.${peer}.route_allowed_ips" || echo '0')"
+      fi
+    fi
+    r_cnt=$(_warp_ggc_routes_count)
+    _warp_watchdog_enabled && wd_st="${GREEN}включён (cron каждые 5 мин)${NC}"
+    [ -x /usr/bin/warpscout ] && scan_st="${GREEN}/usr/bin/warpscout${NC}"
+    [ -x /usr/bin/rrws ] && [ "$scan_st" = "${RED}нет${NC}" ] && scan_st="${GREEN}/usr/bin/rrws${NC}"
+
+    echo
+    printf '%s\n' "${BOLD}── Зарубежные GGC-кэши через WARP + Watchdog ──${NC}"
+    printf "  Интерфейс WARP:      %s  ${DIM}(endpoint: %s, route_allowed_ips=%s)${NC}\n" "$if_st" "$ep" "$rai"
+    printf "  Маршруты GGC → WARP: %s\n" "$( [ "$r_cnt" -gt 0 ] && printf '%s' "${GREEN}включены (${r_cnt} подсетей)${NC}" || printf '%s' "${DIM}выключены${NC}" )"
+    printf "  WARP Watchdog:       %s\n" "$wd_st"
+    printf "  Сканер endpoint:     %s\n\n" "$scan_st"
+    echo "  1) Включить всё сразу: маршруты GGC (74.125/173.194/172.217) + Watchdog (5 мин)"
+    echo "  2) Включить / выключить маршруты GGC через WARP (и задать подсети)"
+    echo "  3) Включить / выключить WARP Watchdog (cron 5 мин)"
+    echo "  4) Проверить WARP сейчас (curl --interface ${ifc}) / принудительно сменить endpoint"
+    echo "  5) Показать лог warp-watchdog (logread)"
+    echo "  6) Полный откат (удалить маршруты GGC и отключить Watchdog)"
+    echo "  0) ${LBL_BACK}"
+    read_menu "${LBL_PROMPT}" || return 0
+    case "$CHOICE" in
+      1)
+        _warp_apply_ggc_routes "$ifc" "$WARP_GGC_DEFAULT_SUBNETS" && _warp_install_watchdog "$ifc"
+        pause
+        ;;
+      2)
+        if [ "$r_cnt" -gt 0 ]; then
+          if confirm_yes "Маршруты GGC уже включены (${r_cnt} шт.). Удалить их?"; then
+            _warp_remove_ggc_routes
+          fi
+        else
+          read_menu "Подсети для WARP [Enter = ${WARP_GGC_DEFAULT_SUBNETS}]: " || continue
+          _warp_apply_ggc_routes "$ifc" "${CHOICE:-$WARP_GGC_DEFAULT_SUBNETS}"
+        fi
+        pause
+        ;;
+      3)
+        if _warp_watchdog_enabled; then
+          _warp_remove_watchdog
+        else
+          _warp_install_watchdog "$ifc"
+        fi
+        pause
+        ;;
+      4)
+        if ! ip link show "$ifc" >/dev/null 2>&1; then
+          warn "Интерфейс '${ifc}' не поднят."
+        elif curl -4 -fsS --interface "$ifc" --max-time 6 -o /dev/null "https://www.gstatic.com/generate_204" 2>/dev/null || \
+             curl -4 -fsS --interface "$ifc" --max-time 6 -o /dev/null "https://1.0.0.1/cdn-cgi/trace" 2>/dev/null; then
+          info "Туннель '${ifc}' отвечает нормально (endpoint: ${ep})."
+          if _warp_watchdog_enabled && confirm_no "Принудительно подобрать новый лучший endpoint прямо сейчас?"; then
+            local sbin="" p_proto p_i1 best new_ip new_port
+            [ -x /usr/bin/warpscout ] && sbin="/usr/bin/warpscout"
+            [ -z "$sbin" ] && [ -x /usr/bin/rrws ] && sbin="/usr/bin/rrws"
+            if [ -n "$sbin" ] && [ -n "$peer" ]; then
+              p_proto=$(uci -q get "network.${ifc}.proto")
+              p_i1=$(uci -q get "network.${ifc}.awg_i1")
+              info "Сканирование лучшего endpoint..."
+              if [ "$p_proto" = "amneziawg" ]; then
+                best=$("$sbin" scan -proto awg -no-report ${p_i1:+-i1 "$p_i1"} -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$" | tail -n 1)
+              else
+                best=$("$sbin" scan -proto wg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$" | tail -n 1)
+              fi
+              if [ -n "$best" ]; then
+                new_ip="${best%:*}"; new_port="${best##*:}"
+                uci set "network.${peer}.endpoint_host=${new_ip}"
+                uci set "network.${peer}.endpoint_port=${new_port}"
+                uci commit network
+                ifup "$ifc" >/dev/null 2>&1 || true
+                info "Endpoint обновлён на ${new_ip}:${new_port}."
+              else
+                warn "Рабочий endpoint не найден."
+              fi
+            fi
+          fi
+        else
+          warn "Туннель '${ifc}' не отвечает!"
+          if [ -x "$WARP_WATCHDOG_BIN" ] && confirm_yes "Запустить ${WARP_WATCHDOG_BIN} для автозамены endpoint?"; then
+            "$WARP_WATCHDOG_BIN"
+            info "Готово. Проверьте logread -e warp-watchdog."
+          fi
+        fi
+        pause
+        ;;
+      5)
+        logread -e warp-watchdog 2>/dev/null | tail -n 25 || true
+        pause
+        ;;
+      6)
+        _warp_remove_ggc_routes
+        _warp_remove_watchdog
+        pause
+        ;;
+      0|00|"") return 0 ;;
+      *) warn "Неверный выбор."; pause ;;
+    esac
+  done
+}
+
 menu_youtube_ggc_fix() {
   local quic_nft="/etc/nftables.d/90-nfqws-block-quic.nft"
   local ggc_conf="/etc/dnsmasq.d/nfqws-yt-ggc.conf"
@@ -4666,6 +4989,12 @@ menu_youtube_ggc_fix() {
       wd_st="${GREEN}включён (RST через ${wd_cur_ms}мс при зависании)${NC}"
     fi
 
+    local warp_ggc_st="${DIM}выключен${NC}" warp_rc=0
+    warp_rc=$(_warp_ggc_routes_count)
+    if [ "$warp_rc" -gt 0 ] || _warp_watchdog_enabled; then
+      warp_ggc_st="${GREEN}маршруты: ${warp_rc} подсетей$(_warp_watchdog_enabled && echo ', Watchdog: ВКЛ' || echo ', Watchdog: ВЫКЛ')${NC}"
+    fi
+
     echo
     printf '%s\n' "${BOLD}── Fix YouTube (зависание GGC-кэшей / QUIC) ──${NC}"
     printf "  Блокировка QUIC (UDP/443):       %s\n" "$quic_st"
@@ -4673,6 +5002,7 @@ menu_youtube_ggc_fix() {
     printf "  Профиль YouTube:                 %s\n" "$yt_prof"
     printf "  Автонаблюдатель CDN (Lua):       %s\n" "$obs_st"
     printf "  Fail-fast GGC (tls-watchdog):    %s\n" "$wd_st"
+    printf "  Зарубежные GGC через WARP:       %s\n" "$warp_ggc_st"
     printf "  IPv6 в LAN (RA/DHCPv6):          %s\n" "$lan6_st"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
     echo "  1) Блокировка QUIC (UDP/443 → reject, если на ПК/ТВ не переключается на TCP; на телефонах лучше НЕ включать)"
@@ -4691,6 +5021,7 @@ menu_youtube_ggc_fix() {
     echo " 14) Блокировка мёртвых GGC IP через nftables (TCP RST, 99-ggc-block.nft)"
     echo " 15) Профиль GooglevideoWS (wssize-compensate + wssize-retry из Flowseal 2.0)"
     echo " 16) Профиль YouTube Zero64 (64B нулевой фейк + badsum + multidisorder)"
+    echo " 17) Зарубежные кэши через WARP (маршруты GGC + watchdog автозамены endpoint)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -4916,6 +5247,9 @@ EOF
           warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
+        ;;
+      17)
+        menu_warp_ggc_routing
         ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
@@ -5381,6 +5715,7 @@ run_warpscout() {
     echo "  4) Автоматический поиск junk (find-junk)"
     echo "  5) Применить conf в OpenWrt (UCI WireGuard / AmneziaWG)"
     echo "  6) Проверка туннеля (curl --interface)"
+    echo "  7) Зарубежные GGC через WARP + Watchdog (автозамена endpoint)"
     echo " 88) Удаление warpscout"
     echo "  0) ${LBL_BACK}"
     echo
@@ -5392,6 +5727,7 @@ run_warpscout() {
       4)  ws_do_find_junk; pause ;;
       5)  ws_do_apply_uci; pause ;;
       6)  ws_do_check_tunnel; pause ;;
+      7)  menu_warp_ggc_routing ;;
       88) ws_do_uninstall; pause ;;
       0|00|q|exit) break ;;
       *)  warn "Неверный выбор."; pause ;;
