@@ -5167,6 +5167,154 @@ _warp_detect_ggc_subnets() {
   _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${add_list}")"
 }
 
+_warp_apply_conf_to_uci() {
+  local ifc="${1:-warp0}" conf="${2:-$WS_CONF_OUT}"
+  [ -s "$conf" ] || { error "Конфиг WARP не найден: ${conf}"; return 1; }
+  local priv pub addr mtu ep ep_host ep_port jc jmin jmax s1 s2 h1 h2 h3 h4 i1 proto="wireguard" peer_sec peer_name
+  priv=$(ws_conf_get "$conf" "PrivateKey")
+  addr=$(ws_conf_get "$conf" "Address" | cut -d, -f1 | tr -d ' ')
+  mtu=$(ws_conf_get "$conf" "MTU")
+  pub=$(ws_conf_get "$conf" "PublicKey")
+  ep=$(ws_conf_get "$conf" "Endpoint")
+  case "$ep" in
+    \[*\]:*) ep_host="${ep#\[}"; ep_host="${ep_host%%\]:*}"; ep_port="${ep##*:}" ;;
+    *:*)     ep_host="${ep%:*}"; ep_port="${ep##*:}" ;;
+    *)       ep_host="$ep"; ep_port="" ;;
+  esac
+  [ -z "$mtu" ] && mtu="1280"
+  if [ -z "$priv" ] || [ -z "$pub" ] || [ -z "$addr" ] || [ -z "$ep_host" ] || [ -z "$ep_port" ]; then
+    error "Не удалось разобрать ${conf}."
+    return 1
+  fi
+  if ws_has_amneziawg_kmod; then
+    proto="amneziawg"
+    jc=$(ws_conf_get "$conf" "Jc")
+    jmin=$(ws_conf_get "$conf" "Jmin")
+    jmax=$(ws_conf_get "$conf" "Jmax")
+    s1=$(ws_conf_get "$conf" "S1")
+    s2=$(ws_conf_get "$conf" "S2")
+    h1=$(ws_conf_get "$conf" "H1")
+    h2=$(ws_conf_get "$conf" "H2")
+    h3=$(ws_conf_get "$conf" "H3")
+    h4=$(ws_conf_get "$conf" "H4")
+    i1=$(ws_conf_get "$conf" "I1")
+  fi
+  peer_sec="${proto}_${ifc}"
+  peer_name="${ifc}_peer"
+
+  uci -q delete "network.${ifc}" || true
+  uci -q delete "network.${peer_name}" || true
+  uci set "network.${ifc}=interface"
+  uci set "network.${ifc}.proto=${proto}"
+  uci set "network.${ifc}.private_key=${priv}"
+  uci add_list "network.${ifc}.addresses=${addr}"
+  uci set "network.${ifc}.mtu=${mtu}"
+  if [ "$proto" = "amneziawg" ]; then
+    [ -n "$jc" ]   && uci set "network.${ifc}.awg_jc=${jc}"
+    [ -n "$jmin" ] && uci set "network.${ifc}.awg_jmin=${jmin}"
+    [ -n "$jmax" ] && uci set "network.${ifc}.awg_jmax=${jmax}"
+    [ -n "$s1" ]   && uci set "network.${ifc}.awg_s1=${s1}"
+    [ -n "$s2" ]   && uci set "network.${ifc}.awg_s2=${s2}"
+    [ -n "$h1" ]   && uci set "network.${ifc}.awg_h1=${h1}"
+    [ -n "$h2" ]   && uci set "network.${ifc}.awg_h2=${h2}"
+    [ -n "$h3" ]   && uci set "network.${ifc}.awg_h3=${h3}"
+    [ -n "$h4" ]   && uci set "network.${ifc}.awg_h4=${h4}"
+    [ -n "$i1" ]   && uci set "network.${ifc}.awg_i1=${i1}"
+  fi
+  uci set "network.${peer_name}=${peer_sec}"
+  uci set "network.${peer_name}.public_key=${pub}"
+  uci set "network.${peer_name}.endpoint_host=${ep_host}"
+  uci set "network.${peer_name}.endpoint_port=${ep_port}"
+  uci set "network.${peer_name}.persistent_keepalive=25"
+  uci add_list "network.${peer_name}.allowed_ips=0.0.0.0/0"
+  uci set "network.${peer_name}.route_allowed_ips=0"
+  uci commit network
+  _warp_ensure_fw_zone "$ifc"
+  ifdown "$ifc" >/dev/null 2>&1 || true
+  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ifup "$ifc" >/dev/null 2>&1 || true
+  info "Интерфейс '${ifc}' (${proto}, endpoint: ${ep_host}:${ep_port}, route_allowed_ips=0) поднят."
+}
+
+_warp_auto_bootstrap() {
+  local ifc="$1" scan_bin="" proto="wireguard"
+  command -v uci >/dev/null 2>&1 || { error "Требуется OpenWrt (uci)."; return 1; }
+
+  # 1. Проверяем/ставим kmod-amneziawg + amneziawg-tools (или fallback на WireGuard)
+  if ! ws_has_amneziawg_kmod; then
+    info "AmneziaWG не найден — пробую установить kmod-amneziawg и amneziawg-tools..."
+    pkg_update >/dev/null 2>&1 || true
+    pkg_install kmod-amneziawg amneziawg-tools >/dev/null 2>&1 || true
+    if ! ws_has_amneziawg_kmod && [ "${CLI_MODE:-0}" -eq 0 ]; then
+      if confirm_yes "kmod-amneziawg не найден в стандартном фиде. Запустить установщик awg-openwrt (иначе использую WireGuard)?"; then
+        run_awg_install || true
+      fi
+    fi
+    if ! ws_has_amneziawg_kmod && ! command -v wg >/dev/null 2>&1; then
+      warn "Использую стандартный WireGuard (установка kmod-wireguard + wireguard-tools)..."
+      pkg_install kmod-wireguard wireguard-tools >/dev/null 2>&1 || true
+    fi
+  fi
+  if ws_has_amneziawg_kmod; then
+    proto="amneziawg"
+  elif [ -n "$(find /lib/modules -name '*wireguard*' 2>/dev/null | head -1)" ] || command -v wg >/dev/null 2>&1; then
+    proto="wireguard"
+  else
+    error "Не удалось установить ни AmneziaWG, ни WireGuard. Попробуйте установить AmneziaWG вручную в меню [17]."
+    return 1
+  fi
+
+  # 2. Проверяем/ставим warpscout
+  if [ -x /usr/bin/warpscout ]; then
+    scan_bin="/usr/bin/warpscout"
+  elif [ -x /usr/bin/rrws ]; then
+    scan_bin="/usr/bin/rrws"
+  else
+    info "Установка warpscout..."
+    ws_do_install || return 1
+    scan_bin="$WS_BIN"
+  fi
+
+  # 3. Если UCI-интерфейса ещё нет — регистрируем аккаунт, сканируем endpoint и создаём интерфейс
+  if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
+    mkdir -p "$WS_DATA_DIR"
+    if [ ! -s "$WS_ACCOUNT_FILE" ]; then
+      info "Регистрация нового WARP-аккаунта..."
+      (cd "$WS_DATA_DIR" && "$scan_bin" register -a "$WS_ACCOUNT_FILE") || { error "Не удалось зарегистрировать WARP-аккаунт."; return 1; }
+    fi
+    if [ ! -s "$WS_CONF_OUT" ]; then
+      info "Поиск рабочего endpoint WARP (${proto})..."
+      set -- scan -o "$WS_SCAN_OUT" -a "$WS_ACCOUNT_FILE" -conf "$WS_CONF_OUT" -no-report -best
+      if [ "$proto" = "amneziawg" ]; then
+        set -- "$@" -proto awg
+        if ws_load_junk; then
+          [ -n "$WS_JC" ]   && set -- "$@" -jc "$WS_JC"
+          [ -n "$WS_JMIN" ] && set -- "$@" -jmin "$WS_JMIN"
+          [ -n "$WS_JMAX" ] && set -- "$@" -jmax "$WS_JMAX"
+          [ -n "$WS_I1" ]   && set -- "$@" -i1 "$WS_I1"
+        fi
+      else
+        set -- "$@" -proto wg
+      fi
+      (cd "$WS_DATA_DIR" && "$scan_bin" "$@") || { error "Не удалось подобрать рабочий endpoint WARP."; return 1; }
+    fi
+    _warp_apply_conf_to_uci "$ifc" "$WS_CONF_OUT" || return 1
+    info "Проверка работы туннеля '${ifc}'..."
+    sleep 2
+    if _warp_check_tunnel_health "$ifc"; then
+      info "Туннель '${ifc}' проверен и работает!"
+    else
+      sleep 2
+      if _warp_check_tunnel_health "$ifc"; then
+        info "Туннель '${ifc}' проверен и работает!"
+      else
+        warn "Туннель '${ifc}' пока не отвечает — Watchdog подхватит и переключит endpoint автоматически."
+      fi
+    fi
+  fi
+  return 0
+}
+
 menu_warp_ggc_routing() {
   local ifc
   ifc=$(_warp_find_iface)
@@ -5207,15 +5355,20 @@ menu_warp_ggc_routing() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1)
-        local auto_subs
-        auto_subs=$(_warp_auto_foreign_ggc)
-        [ -n "$cur_subs" ] && auto_subs=$(_warp_merge_subnets "${cur_subs} ${auto_subs}")
-        if _warp_prompt_subnets "$auto_subs"; then
-          _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" && _warp_install_watchdog "$ifc"
+        if _warp_auto_bootstrap "$ifc"; then
+          local auto_subs
+          auto_subs=$(_warp_auto_foreign_ggc)
+          [ -n "$cur_subs" ] && auto_subs=$(_warp_merge_subnets "${cur_subs} ${auto_subs}")
+          if _warp_prompt_subnets "$auto_subs"; then
+            _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" && _warp_install_watchdog "$ifc"
+          fi
         fi
         pause
         ;;
       2)
+        if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
+          _warp_auto_bootstrap "$ifc" || { pause; continue; }
+        fi
         if [ "$r_cnt" -gt 0 ]; then
           echo "  Текущие подсети: ${cur_subs}"
           echo "  1) Задать/заменить подсети   2) Добавить подсети к текущим   3) Удалить все маршруты"
@@ -5237,7 +5390,7 @@ menu_warp_ggc_routing() {
         if _warp_watchdog_enabled; then
           _warp_remove_watchdog
         else
-          _warp_install_watchdog "$ifc"
+          _warp_auto_bootstrap "$ifc" && _warp_install_watchdog "$ifc"
         fi
         pause
         ;;
