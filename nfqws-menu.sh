@@ -5003,9 +5003,8 @@ _warp_manual_switch_ep() {
   fi
 }
 
-_warp_detect_ggc_subnets() {
-  local ifc="$1" raw_ips="" ip pfx cidrs="" c cur_subs f
-  info "Сбор IP-адресов GGC из логов наблюдателя и DNS..."
+_warp_collect_raw_ggc_cidrs() {
+  local raw_ips="" ip pfx cidrs="" f
   for f in /opt/zapret2/ipset/youtube-cdn-ip.list /etc/nfqws2/lists/youtube-cdn-ip.list; do
     [ -s "$f" ] && raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$f" 2>/dev/null || true)"
   done
@@ -5013,14 +5012,15 @@ _warp_detect_ggc_subnets() {
     raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /tmp/nfqws2-yt-observe/events.log 2>/dev/null | head -n 40 || true)"
   fi
   if command -v nslookup >/dev/null 2>&1; then
-    for f in redirector.googlevideo.com rr1---sn-4g5e6nze.googlevideo.com rr2---sn-4g5e6nze.googlevideo.com; do
+    for f in redirector.googlevideo.com rr1---sn-4g5e6nze.googlevideo.com rr2---sn-4g5e6nze.googlevideo.com rr3---sn-aj5go5-5p.googlevideo.com; do
       raw_ips="${raw_ips} $(nslookup "$f" 2>/dev/null | awk '/^Address/{print $NF}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)"
     done
   fi
   for ip in $raw_ips; do
     _warp_valid_cidr "${ip}/32" || continue
     case "$ip" in
-      127.*|10.*|192.168.*|172.16.*|0.*) continue ;;
+      127.*|10.*|192.168.*|0.*) continue ;;
+      172.1[6-9].*|172.2[0-9].*|172.3[0-1].*) continue ;;
     esac
     pfx="${ip%.*.*}.0.0/16"
     case " $cidrs " in
@@ -5028,6 +5028,34 @@ _warp_detect_ggc_subnets() {
       *) cidrs="${cidrs:+${cidrs} }${pfx}" ;;
     esac
   done
+  echo "$cidrs"
+}
+
+_warp_auto_foreign_ggc() {
+  local cidrs c cc foreign=""
+  info "Автоопределение ваших зарубежных подсетей GGC (DNS + лог наблюдателя)..." >&2
+  cidrs=$(_warp_collect_raw_ggc_cidrs)
+  if [ -n "$cidrs" ] && command -v curl >/dev/null 2>&1; then
+    for c in $cidrs; do
+      cc=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${c%.*.*}.1.1?fields=countryCode" 2>/dev/null | tr -d ' \t\r\n' || true)
+      case "$cc" in
+        ""|RU) ;;
+        *) foreign="${foreign:+${foreign} }${c}" ;;
+      esac
+    done
+  fi
+  if [ -n "$foreign" ]; then
+    info "Найдены зарубежные подсети GGC: ${foreign}" >&2
+    _warp_merge_subnets "${foreign} ${WARP_GGC_DEFAULT_SUBNETS}"
+  else
+    _warp_merge_subnets "${WARP_GGC_DEFAULT_SUBNETS}"
+  fi
+}
+
+_warp_detect_ggc_subnets() {
+  local ifc="$1" cidrs="" c cur_subs
+  info "Сбор IP-адресов GGC из логов наблюдателя и DNS..."
+  cidrs=$(_warp_collect_raw_ggc_cidrs)
   if [ -z "$cidrs" ]; then
     warn "Подсети GGC не найдены (включите [6 → 12] Автонаблюдатель CDN или проверьте DNS)."
     return 0
@@ -5105,7 +5133,7 @@ menu_warp_ggc_routing() {
     printf "  Маршруты GGC → WARP: %s\n" "$( [ "$r_cnt" -gt 0 ] && printf '%s' "${GREEN}включены (${r_cnt} шт.: ${cur_subs})${NC}" || printf '%s' "${DIM}выключены${NC}" )"
     printf "  WARP Watchdog:       %s\n" "$wd_st"
     printf "  Сканер endpoint:     %s\n\n" "$scan_st"
-    echo "  1) Включить всё сразу: маршруты GGC (свои или базовые) + Watchdog (5 мин)"
+    echo "  1) Включить всё сразу: автоопределение зарубежных GGC + Watchdog (5 мин)"
     echo "  2) Настроить / добавить / удалить маршруты GGC через WARP"
     echo "  3) Включить / выключить WARP Watchdog (cron 5 мин)"
     echo "  4) Проверить WARP сейчас (curl --interface ${ifc}) / принудительно сменить endpoint"
@@ -5116,7 +5144,10 @@ menu_warp_ggc_routing() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1)
-        if _warp_prompt_subnets "${cur_subs:-$WARP_GGC_DEFAULT_SUBNETS}"; then
+        local auto_subs
+        auto_subs=$(_warp_auto_foreign_ggc)
+        [ -n "$cur_subs" ] && auto_subs=$(_warp_merge_subnets "${cur_subs} ${auto_subs}")
+        if _warp_prompt_subnets "$auto_subs"; then
           _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" && _warp_install_watchdog "$ifc"
         fi
         pause
