@@ -5031,18 +5031,79 @@ _warp_collect_raw_ggc_cidrs() {
   echo "$cidrs"
 }
 
+_warp_is_known_google_foreign_cidr() {
+  case "$1" in
+    74.125.*|173.194.*|172.217.*|142.250.*|142.251.*|216.58.*|108.177.*|209.85.*|64.233.*|192.178.*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+_warp_geoip_lookup() {
+  local ip="$1" need_isp="${2:-0}" out="" cc="" isp=""
+  REPLY_GEO=""
+  if command -v curl >/dev/null 2>&1; then
+    case "${_WARP_GEO_PROV:-auto}" in
+      auto|ipapi)
+        if [ "$need_isp" -eq 1 ]; then
+          out=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${ip}?fields=countryCode,isp" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)
+        else
+          out=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${ip}?fields=countryCode" 2>/dev/null | tr -d ' \t\r\n' || true)
+        fi
+        if [ -n "$out" ]; then
+          _WARP_GEO_PROV="ipapi"
+          REPLY_GEO="$out"
+          return 0
+        fi
+        ;;
+    esac
+    case "${_WARP_GEO_PROV:-auto}" in
+      auto|ipinfo)
+        cc=$(curl -4 -fsS --max-time 2 "https://ipinfo.io/${ip}/country" 2>/dev/null | tr -d ' \t\r\n' || true)
+        if printf '%s' "$cc" | grep -qE '^[A-Z]{2}$'; then
+          _WARP_GEO_PROV="ipinfo"
+          if [ "$need_isp" -eq 1 ]; then
+            isp=$(curl -4 -fsS --max-time 2 "https://ipinfo.io/${ip}/org" 2>/dev/null | tr -d '\r\n' || true)
+            REPLY_GEO="${cc}${isp:+ $isp}"
+          else
+            REPLY_GEO="$cc"
+          fi
+          return 0
+        fi
+        ;;
+    esac
+    case "${_WARP_GEO_PROV:-auto}" in
+      auto|countryis)
+        cc=$(curl -4 -fsS --max-time 2 "https://api.country.is/${ip}" 2>/dev/null | sed -n 's/.*"country"[[:space:]]*:[[:space:]]*"\([A-Z][A-Z]\)".*/\1/p' | head -n 1 || true)
+        if [ -n "$cc" ]; then
+          _WARP_GEO_PROV="countryis"
+          REPLY_GEO="$cc"
+          return 0
+        fi
+        ;;
+    esac
+    _WARP_GEO_PROV="offline"
+  fi
+  if _warp_is_known_google_foreign_cidr "$ip"; then
+    REPLY_GEO="GOOGLE_FOREIGN"
+  fi
+}
+
 _warp_auto_foreign_ggc() {
-  local cidrs c cc foreign=""
+  local cidrs c foreign=""
   info "Автоопределение ваших зарубежных подсетей GGC (DNS + лог наблюдателя)..." >&2
   cidrs=$(_warp_collect_raw_ggc_cidrs)
-  if [ -n "$cidrs" ] && command -v curl >/dev/null 2>&1; then
+  _WARP_GEO_PROV="auto"
+  if [ -n "$cidrs" ]; then
     for c in $cidrs; do
-      cc=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${c%.*.*}.1.1?fields=countryCode" 2>/dev/null | tr -d ' \t\r\n' || true)
-      case "$cc" in
-        ""|RU) ;;
+      _warp_geoip_lookup "${c%.*.*}.1.1" 0
+      case "$REPLY_GEO" in
+        ""|RU|RU\ *) ;;
         *) foreign="${foreign:+${foreign} }${c}" ;;
       esac
     done
+  fi
+  if [ "${_WARP_GEO_PROV:-}" = "offline" ]; then
+    warn "GeoIP-сервисы недоступны/заблокированы — использован офлайн-фильтр известных зарубежных подсетей Google." >&2
   fi
   if [ -n "$foreign" ]; then
     info "Найдены зарубежные подсети GGC: ${foreign}" >&2
@@ -5064,12 +5125,11 @@ _warp_detect_ggc_subnets() {
   echo
   printf '%s\n' "${BOLD}Найденные /16 подсети GGC:${NC}"
   local i=0 geo="" map="" auto_foreign=""
+  _WARP_GEO_PROV="auto"
   for c in $cidrs; do
     i=$((i + 1))
-    geo=""
-    if command -v curl >/dev/null 2>&1; then
-      geo=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${c%.*.*}.1.1?fields=countryCode,isp" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)
-    fi
+    _warp_geoip_lookup "${c%.*.*}.1.1" 1
+    geo="$REPLY_GEO"
     local mark=""
     case " $cur_subs " in
       *" $c "*) mark=" ${GREEN}[уже в WARP]${NC}" ;;
