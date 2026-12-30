@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.70-openwrt
+# Версия: 1.0.71-openwrt
 
-SCRIPT_VERSION="1.0.70-openwrt"
+SCRIPT_VERSION="1.0.71-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1746,6 +1746,11 @@ _zapret2_apply_flowseal_bat() {
   [ "$quiet" -eq 0 ] && backup_file /etc/config/zapret2
   uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$tcp_ports"
   uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$udp_ports"
+  case "$final_opt" in
+    *wssize_compensate*|*wssize_fixer*)
+      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+      ;;
+  esac
   uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
   uci commit zapret2
   [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" 2>/dev/null || true
@@ -4078,7 +4083,8 @@ EOF
         [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
         [ -s /opt/zapret2/lua/wssize-compensate.lua ] && z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-compensate.lua "
         [ -s /opt/zapret2/lua/wssize-retry.lua ] && z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-retry.lua "
-        block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+        block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       else
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
