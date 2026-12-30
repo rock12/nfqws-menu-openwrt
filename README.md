@@ -16,26 +16,28 @@
     - `list-general-user.txt` / `list-exclude-user.txt` → `cust1.txt` / `cust2.txt`
   - Автоконвертация Windows `.bat`-стратегий Flowseal в OpenWrt UCI (`NFQWS2_PORTS_TCP`, `NFQWS2_PORTS_UDP`, `NFQWS2_OPT`) с поддержкой Game Filter и автоматической синхронизацией `/opt/zapret2/sync_config.sh`
   - **Готовый сбалансированный конфиг (`2 → 10` / `menu z2-auto`)**: полностью автоматическая настройка — раздельные профили без дублей:
-    - `googlevideo.com,gvt1.com`: `yt_cdn_observe` + `tls_watchdog:timeout=750` + **`wssize_fixer:wsize=1:scale=1`** + **`NFQWS2_PORTS_TCP_KEEPALIVE="443"`** (для 4K) + `circular` на 3 стратегии с `tls_max` / `seqovl=664`
+    - `googlevideo.com,gvt1.com`: `yt_cdn_observe` + `tls_watchdog` (`750 мс` по умолчанию, настраивается) + `fake` с реальным 665B `tls_clienthello_custom.bin` (`yt_google`, `badsum`, `repeats=2`) + `multidisorder:pos=midsld` + `NFQWS2_PORTS_TCP_KEEPALIVE="443"`
     - `zapret-hosts-google.txt`: `stun_fake` + `tls_max` + `multisplit:pos=1:seqovl=664` и точечный `drop` на YouTube QUIC (`UDP 443`)
-    - `<HOSTLIST>` / `<HOSTLIST_NOAUTO>`: обход TCP `80,443` (`stun_fake` + `tls_max`), QUIC (`quic_google`), порты `2053,2083,2087,2096,8443` (`yt_google` + `seqovl=681`) и Discord Voice/STUN (`19294-19344,50000-50100`, `discord_udp`)
+    - `<HOSTLIST>` / `<HOSTLIST_NOAUTO>`: обход TCP `80,443` (`stun_fake` + `tls_max`), QUIC (`quic_google`), порты `2053,2083,2087,2096,8443` (`tls_google` + `seqovl=681`) и Discord Voice/STUN (`19294-19344,50000-50100`, `discord_udp`)
   - Встроенный **редактор списков (`2 → 7`)**: поиск, добавление, удаление, просмотр целиком / через `less` и редактирование в **`nano`** (с автоустановкой)
   - Быстрый доступ к **`https-dns-proxy` (`2 → 8`)** и **`Fix YouTube` (`2 → 9`)**
 - **`3. Fix подписи apk (OpenWrt 25.xx)`** — загрузка публичных ключей репозиториев, обёртка CLI в `/etc/profile` и патч LuCI `package-manager-call`, чтобы не вводить `--allow-untrusted` при каждой установке сторонних пакетов (с откатом)
-- **`4. Зеркала OpenWrt (opkg / apk)`** — переключение официальных фидов (`distfeeds`) на зеркала (Яндекс, МИФИ, `downloads.openwrt.org` или свой URL) с бэкапом и проверкой индекса
+- **`4. Зеркала OpenWrt (opkg / apk)`** — переключение официальных фидов (`distfeeds`) на зеркала (`downloads.openwrt.org`, `mirror.ps.kz`, `ftp.gwdg.de`, `TUNA`, `Aliyun`, `BFSU`, `SJTU` или свой URL) с бэкапом и проверкой индекса
 
 ### Стратегии, списки и YouTube (`5..12`)
 - **`5. Выбор стратегии (nfqws / nfqws2)`** — выбор любой из 51+ стратегий с автоадаптацией путей `/opt/etc/...` → `/etc/...`, определением `ISP_INTERFACE` / `IPV6_ENABLED` и автозагрузкой всех `.bin`, `.lua` и `.list`
 - **`6. Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)`** — комплексный обход проблем с загрузкой видео и застрявшими кэшами GGC (адаптировано отдельно под `nfqws2-keenetic` и `zapret2` с очисткой дублей и приоритетом профиля):
   - Блокировка QUIC (`UDP/443 → reject` в `nftables`) для принудительного отката на TCP *(для телефонов лучше оставлять выключенной)*
   - Блокировка проблемных GGC-кэшей через `NXDOMAIN` в `dnsmasq`
-  - Профиль **`Circular Lite`** (рекомендуется: `--in-range=-d50 --out-range=-d50`, `seqovl=1`, `ip_autottl` и реальный дамп `tls_clienthello_www_google_com.bin`)
-  - Профиль **`Circular`** (6 вариантов `hostfakesplit` с автоперебором при сбое)
-  - Профиль **`WSSize / wssize_fixer`** (`wssize_fixer:wsize=1:scale=1` + `NFQWS2_PORTS_TCP_KEEPALIVE="443"` в `zapret2`)
-  - Профиль **`Без fake`** (`multidisorder` + `quic drop`)
+  - Профиль **`Circular Lite`** (`6 → 9`): `--in-range=-d50 --out-range=-d50`, `seqovl=1`, `ip_autottl` и дамп `tls_clienthello_www_google_com.bin`
+  - Профиль **`Circular`** (`6 → 6`): 6 вариантов `hostfakesplit` с автоперебором при сбое
+  - Профиль **`WSSize / wssize_fixer`** (`6 → 8`): `wssize_fixer:wsize=1:scale=1` + `NFQWS2_PORTS_TCP_KEEPALIVE="443"` в `zapret2`
+  - Профиль **`GooglevideoWS`** (`6 → 15`): связка `wssize-compensate.lua` + `wssize-retry.lua` из Flowseal 2.0 (для провайдеров, где режется окно/первые пакеты `googlevideo.com`)
+  - Профиль **`Zero64`** (`6 → 16`): лёгкий профиль с 64-байтным нулевым фейком (`zero64`, `badsum`, `ip_id=rnd`) + `multidisorder:pos=midsld` без троттлинга окна
+  - Профиль **`Без fake`** (`6 → 7`): `multidisorder` + `quic drop`
   - **Отключение IPv6 в LAN (`6 → 11`)** (`RA` / `DHCPv6` / `NDP-Proxy` с сохранением бэкапа) — устраняет обрывы длинных видео на Smart TV
   - **Автонаблюдатель YouTube CDN (`6 → 12`, `yt-cdn-observe.lua`)** — в реальном времени отслеживает зависающие `*.googlevideo.com` и добавляет их IP в `youtube-cdn-ip.list`
-  - **Fail-fast для зависших GGC (`6 → 13`, `tls-watchdog.lua`)** — принудительно сбрасывает зависший кэш (`TCP RST`) через заданный таймер (`500 / 750 / 1000 мс` или автоподбор по `curl time_appconnect`)
+  - **Fail-fast для зависших GGC (`6 → 13`, `tls-watchdog.lua`)** — принудительно сбрасывает зависший кэш (`TCP RST`) через заданный таймер (`300 / 500 / 750 / 1000 / 1100 мс` или автоподбор по `curl time_appconnect`)
   - **Блокировка мёртвых GGC IP в `nftables` (`6 → 14`, `99-ggc-block.nft`)** — мгновенный `TCP RST` / `ICMP unreachable` для конкретных IP из `events.log` или введённых вручную
 - **`7. Game Filter (1024-65535)`** для `nfqws2` (`menu 7` / `menu game`)
 - **`8. Обновить IPSet List`** (Flowseal, стандартный `nfqws-keenetic`, `rndnaame/nfqws-menu`, `ggc.list`, `ipset_as.list`, `ipset_cf_full.list`, `ipset_discord.list`)
@@ -140,37 +142,44 @@ menu help         # справка по всем командам
 В скрипт встроен готовый автоматический пресет для `zapret2`, который настраивает всю связку за один шаг (без ручного редактирования конфигов).
 
 ### Вариант 1. Если `menu` уже установлен на роутере
-1. Обновите скрипт до актуальной версии:
+1. Если GitHub заблокирован у вашего провайдера — сначала включите зеркала в **`S → 10`** (например, `jsDelivr` первым или `ghproxy.net`).
+2. Обновите скрипт до актуальной версии:
    ```sh
    menu 99
    ```
-2. Запустите автонастройку одной командой (или через меню **`2 → 10`**):
+3. Запустите автонастройку одной командой (или через меню **`2 → 10`**):
    ```sh
    menu z2-auto
    ```
-3. Если на роутере включён **Flow Offloading** в `/etc/config/firewall`, скрипт предупредит об этом — примените FIX в **`S → 5`** (иначе `wssize_fixer` не сможет восстановить TCP-окно после handshake и скорость 4K просядет).
+4. Если на роутере включён **Flow Offloading** в `/etc/config/firewall`, скрипт предупредит об этом — согласитесь на автоприменение FIX или включите его в **`S → 5`** (иначе пакеты пойдут мимо `NFQUEUE`, и `zapret2`/`nfqws` не сможет обрабатывать трафик после handshake).
 
 ### Вариант 2. Установка с нуля на чистый OpenWrt
-1. Установите зависимости (`curl`, `wget-ssl`, `ca-certificates` — см. раздел «Зависимости на OpenWrt» выше) и запустите скрипт:
-   ```sh
-   mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
-   ```
-2. В меню выберите **`2`** (`zapret2 + LuCI`) → **`1`** (`Установить / переустановить zapret2 + LuCI`).
-3. После установки в том же меню **`2`** выберите **`10`** (`Готовый сбалансированный конфиг`).
+1. Установите зависимости (`curl`, `wget-ssl`, `ca-certificates` — см. раздел «Зависимости на OpenWrt» выше) и запустите скрипт универсальной командой с перебором зеркал из раздела «Установка и запуск».
+2. *(Опционально, если GitHub не открывается)* В меню зайдите в **`S → 10`** и выберите режим зеркал (`2` — `jsDelivr`, либо `3` — `ghproxy.net`).
+3. В главном меню выберите **`2`** (`zapret2 + LuCI`) → **`1`** (`Установить / переустановить zapret2 + LuCI`).
+4. После установки в том же меню **`2`** выберите **`10`** (`Готовый сбалансированный конфиг`).
 
 ### Что именно настраивается автоматически
-- Загружаются списки Flowseal (`zapret-hosts-google.txt`, `zapret-hosts-user.txt`, `zapret-hosts-user-exclude.txt`), блобы (`tls_clienthello_www_google_com.bin`, `tls_clienthello_max_ru.bin`, `quic_initial_www_google_com.bin`, `stun.bin`) и Lua-модули (`yt-cdn-observe.lua`, `tls-watchdog.lua`).
+- Загружаются списки Flowseal (`zapret-hosts-google.txt`, `zapret-hosts-user.txt`, `zapret-hosts-user-exclude.txt`), блобы (`tls_clienthello_custom.bin`, `tls_clienthello_www_google_com.bin`, `tls_clienthello_max_ru.bin`, `quic_initial_www_google_com.bin`, `stun.bin`) и Lua-модули (`yt-cdn-observe.lua`, `tls-watchdog.lua`).
 - В UCI `/etc/config/zapret2` выставляются `NFQWS2_PORTS_TCP_KEEPALIVE="443"`, расширенные TCP/UDP порты (включая `2053,2083,2087,2096,8443` и Discord Voice `19294-19344,50000-50100`) и `NFQWS2_OPT`:
-  - **`googlevideo.com,gvt1.com`**: `yt_cdn_observe` + `tls_watchdog:timeout=750` + `wssize_fixer:wsize=1:scale=1` + `circular` (3 стратегии, включая `tls_max` + `seqovl=664`);
+  - **`googlevideo.com,gvt1.com`**: `yt_cdn_observe` + `tls_watchdog:timeout=750` + `fake` (`yt_google` из `tls_clienthello_custom.bin`, `badsum`, `repeats=2`) + `multidisorder:pos=midsld`;
   - **`zapret-hosts-google.txt`**: `stun_fake` + `tls_max` + `multisplit:pos=1:seqovl=664` + точечный `drop` для YouTube QUIC (`UDP 443`);
   - **Общие сайты и Discord**: `<HOSTLIST>` (`80,443`), `<HOSTLIST_NOAUTO>` (`QUIC 443`), порты Cloudflare/Discord и `discord_ip_discovery`/`stun`.
 - Вызывается `/opt/zapret2/sync_config.sh` и перезапускается `/etc/init.d/zapret2`.
 
 ### Если нужно докрутить под своего провайдера (`6. Fix YouTube`)
-- **Таймер отсечки мёртвых GGC (`6 → 13`)**: если живые кэши отвечают дольше или нужно жёстче — выберите `500 / 750 / 1000 мс` или запустите **автоподбор по `curl time_appconnect`**.
-- **Жёсткая блокировка зависших GGC IP (`6 → 14`)**: заберите проблемные IP прямо из `/tmp/nfqws2-yt-observe/events.log` (или введите вручную) в `/etc/nftables.d/99-ggc-block.nft` — `TCP RST` мгновенно переключит плеер на живой кэш.
-- **Обрывы длинных видео на Smart TV (`6 → 11`)**: временно отключите раздачу IPv6 в LAN (`RA` / `DHCPv6` / `NDP-Proxy`, с откатом в 1 клик).
-- **Не грузятся превью (`12 → 55`)**: подберите и закрепите живой IP для `i.ytimg.com`..`i9.ytimg.com` в `/etc/hosts`.
+Если базовый пресет (`2 → 10`) завёл не все видео или ролики стартуют медленно — откройте **`6. Fix YouTube`** (`menu yt`) и пробуйте по шагам:
+1. **Какой профиль YouTube выбрать (взаимоисключающие, можно переключать и откатывать через `6 → 10`):**
+   - **`6 → 16` (`Zero64`)** — попробуйте первым, если стандартный `yt_google` не пробивает: 64-байтный нулевой фейк (`badsum`, `ip_id=rnd`) + `multidisorder:pos=midsld` без троттлинга окна.
+   - **`6 → 15` (`GooglevideoWS`)** — если видео грузит только первые 16–20 КБ и встаёт (режется TCP-окно): связка `wssize-compensate.lua` + `wssize-retry.lua` из Flowseal 2.0.
+   - **`6 → 9` (`Circular Lite`)** — автоподбор из 4 стратегий (`fake` + `seqovl` + `autottl`) при проблемах с конкретными GGC.
+   - **`6 → 6` (`Circular`)** — тяжёлый автоподбор из 6 вариантов `hostfakesplit` (если остальные не помогли).
+   - **`6 → 7` (`Без fake`)** — только `multidisorder` + `drop QUIC`, если провайдер/ТСПУ жёстко режет любые фейки.
+2. **Таймер отсечки мёртвых GGC (`6 → 13`, `tls-watchdog.lua`)**: при зависании GGC сбрасывает соединение (`TCP RST`), чтобы плеер сразу переключился на живой сервер. Выберите **`300 / 500 / 750 / 1000 / 1100 мс`** (для мобильного/высокого пинга ставьте `1000–1100 мс`, для быстрого оптоволокна — `300–750 мс`) или запустите **автоподбор по `curl time_appconnect`**.
+3. **Автонаблюдатель CDN (`6 → 12`, `yt-cdn-observe.lua`) и жёсткая блокировка GGC IP (`6 → 14`)**: наблюдатель сам собирает зависшие `*.googlevideo.com` в `/tmp/nfqws2-yt-observe/events.log` и `youtube-cdn-ip.list`. Пунктом **`6 → 14`** можно забрать проблемные IP из лога в `/etc/nftables.d/99-ggc-block.nft` (`TCP RST`).
+4. **Обрывы длинных видео на Smart TV (`6 → 11`)**: отключает раздачу IPv6 в LAN (`RA` / `DHCPv6` / `NDP-Proxy`, с сохранением бэкапа и откатом в 1 клик).
+5. **Не грузятся превью (`12 → 55`)**: подбирает и закрепляет живой IP для `i.ytimg.com`..`i9.ytimg.com` в `/etc/hosts`.
+6. **Проверка результата (`13 → 1`)**: быстрый тест сайтов, YouTube и CDN прямо с роутера.
 
 ---
 

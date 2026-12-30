@@ -1292,6 +1292,7 @@ zapret2_uninstall() {
   nft delete table inet zapret2 2>/dev/null || true
   pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
   rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+  rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
   if confirm_no "Удалить также конфиг /etc/config/zapret2?"; then
     rm -f /etc/config/zapret2 2>/dev/null || true
   fi
@@ -1353,7 +1354,7 @@ zapret2_apply_balanced_preset() {
 --lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list'
 --lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua
 "
-    obs_hook="--in-range=a --lua-desync=yt_cdn_observe "
+    obs_hook="--payload=all --in-range=a --lua-desync=yt_cdn_observe "
   fi
   if [ -s /opt/zapret2/lua/tls-watchdog.lua ]; then
     blobs="${blobs}--lua-init=@/opt/zapret2/lua/tls-watchdog.lua
@@ -1426,13 +1427,13 @@ zapret2_apply_balanced_preset() {
   fi
   [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
   if flow_offload_enabled && ! flow_offload_fix_applied; then
-    if [ "${CLI_MODE:-0}" -eq 0 ] && confirm_yes "Включён Flow Offloading — применить FIX в firewall4 автоматически (нужно для wssize_fixer / 4K)?"; then
+    if [ "${CLI_MODE:-0}" -eq 0 ] && confirm_yes "Включён Flow Offloading — применить FIX в firewall4 автоматически (нужно для корректной работы zapret2 / 4K)?"; then
       toggle_flow_offload_fix
     else
-      warn "В /etc/config/firewall включён Flow Offloading — примените FIX в [S → 5], иначе wssize_fixer не сможет восстановить окно для 4K!"
+      warn "В /etc/config/firewall включён Flow Offloading — примените FIX в [S → 5], иначе пакеты пойдут мимо zapret2!"
     fi
   fi
-  info "Сбалансированный конфиг zapret2 применён (yt_cdn_observe + tls_watchdog ${wd_ms}мс + wssize_fixer + KEEPALIVE=443 + tls_max + YouTube QUIC drop + Discord)."
+  info "Сбалансированный конфиг zapret2 применён (yt_cdn_observe + tls_watchdog ${wd_ms}мс + yt_google badsum/multidisorder + KEEPALIVE=443 + tls_max + YouTube QUIC drop + Discord)."
 }
 
 menu_zapret2() {
@@ -1793,7 +1794,7 @@ _zapret2_apply_flowseal_bat() {
   esac
   uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
   uci commit zapret2
-  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" 2>/dev/null || true
+  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
 
   if [ -x /etc/init.d/zapret2 ]; then
     zapret2_apply_and_restart
@@ -3741,9 +3742,9 @@ _yt_ensure_dnsmasq_confdir() {
 _z2_strip_yt_observe_opt() {
   local raw="$1" flat globals rest
   flat=$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-  flat=$(printf '%s' "$flat" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g; s/--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
-  globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
-  rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  flat=$(printf '%s' "$flat" | sed -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_[^[:space:]]+[[:space:]]*||g; s|--lua-init=@/opt/zapret2/lua/yt-cdn-observe\.lua[[:space:]]*||g; s/--payload=all[[:space:]]+--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe([[:space:]]+(--payload=|--in-range=x|--new|$))/\1/g; s/--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe[[:space:]]*//g; s/  */ /g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+|--ipcache-hostname' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   if [ -n "$rest" ]; then
     rest=$(printf '%s' "$rest" | awk '
       {
@@ -3755,6 +3756,7 @@ _z2_strip_yt_observe_opt() {
           gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
           if (p == "" || p ~ /--name=yt-cdn-observe/ || p ~ /youtube-cdn-ip\.list/) continue
           if (p ~ /--lua-desync=yt_cdn_observe/) {
+            gsub(/--payload=all[[:space:]]+--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe(:[^[:space:]]+)?[[:space:]]*/, "", p)
             gsub(/--in-range=a[[:space:]]+--lua-desync=yt_cdn_observe(:[^[:space:]]+)?[[:space:]]*/, "", p)
             gsub(/--lua-desync=yt_cdn_observe(:[^[:space:]]+)?[[:space:]]*/, "", p)
             gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
@@ -3772,8 +3774,8 @@ _z2_strip_yt_observe_opt() {
 _z2_add_yt_observe_opt() {
   local clean globals rest obs_init obs_hook obs_prof
   clean=$(_z2_strip_yt_observe_opt "$1")
-  globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
-  rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+|--ipcache-hostname' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   obs_init="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/opt/zapret2/ipset/youtube-cdn-ip.list' --lua-init=@/opt/zapret2/lua/yt-cdn-observe.lua"
   obs_hook="--in-range=a --lua-desync=yt_cdn_observe"
   if printf '%s' "$rest" | grep -q 'googlevideo\.com'; then
@@ -3788,10 +3790,10 @@ _z2_add_yt_observe_opt() {
           gsub(/^[ \t\r\n]+|[ \t\r\n]+$/, "", p)
           if (p == "") continue
           if (!done && p ~ /googlevideo\.com/ && p ~ /--filter-tcp=443/) {
-            if (p ~ /--payload=all/) sub(/--payload=all/, hook " --payload=all", p)
-            else if (p ~ /--in-range=/) sub(/--in-range=/, hook " --in-range=", p)
-            else if (p ~ /--payload=tls_client_hello/) sub(/--payload=tls_client_hello/, hook " --payload=tls_client_hello", p)
-            else p = p " " hook
+            if (p ~ /--payload=all/) sub(/--payload=all/, "--payload=all " hook, p)
+            else if (p ~ /--in-range=/) sub(/--in-range=/, "--payload=all " hook " --in-range=", p)
+            else if (p ~ /--payload=tls_client_hello/) sub(/--payload=tls_client_hello/, "--payload=all " hook " --payload=tls_client_hello", p)
+            else p = p " --payload=all " hook
             done = 1
           }
           out = (out != "") ? (out " --new " p) : p
@@ -3801,7 +3803,7 @@ _z2_add_yt_observe_opt() {
     ')
     printf '%s' "${obs_init} ${globals}${rest}" | sed 's/  */ /g; s/^ //; s/ $//'
   else
-    obs_prof="--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com ${obs_hook} --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
+    obs_prof="--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com --payload=all ${obs_hook} --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld"
     if [ -n "$rest" ]; then
       printf '%s' "${obs_init} ${globals}${obs_prof} --new ${rest}" | sed 's/  */ /g; s/^ //; s/ $//'
     else
@@ -3814,8 +3816,8 @@ _z2_strip_yt_watchdog_opt() {
   local raw="$1" flat globals rest
   flat=$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
   flat=$(printf '%s' "$flat" | sed -E 's|--lua-init=@/opt/zapret2/lua/tls-watchdog\.lua[[:space:]]*||g; s/--payload=all[[:space:]]+--in-range=-s5556[[:space:]]+--out-range=-s16384[[:space:]]+--lua-desync=tls_watchdog(:[^[:space:]]+)?([[:space:]]+--in-range=x[[:space:]]+--out-range=a)?[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
-  globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
-  rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+|--ipcache-hostname' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   if [ -n "$rest" ]; then
     rest=$(printf '%s' "$rest" | awk '
       {
@@ -3848,8 +3850,8 @@ _z2_add_yt_watchdog_opt() {
   [ -z "$wd_ms" ] && wd_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
   case "$wd_ms" in ''|*[!0-9]*) wd_ms=750 ;; esac
   clean=$(_z2_strip_yt_watchdog_opt "$1")
-  globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | tr '\n' ' ' || true)
-  rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+  globals=$(printf '%s' "$clean" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+|--ipcache-hostname' 2>/dev/null | tr '\n' ' ' || true)
+  rest=$(printf '%s' "$clean" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   wd_init="--lua-init=@/opt/zapret2/lua/tls-watchdog.lua"
   wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=${wd_ms}"
   if printf '%s' "$rest" | grep -q 'googlevideo\.com'; then
@@ -4004,9 +4006,9 @@ EOF
       cat >> "$n2_conf" <<EOF
 # BEGIN nfqws-menu YT-Fix
 # YT-Fix: circular_lite
-NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
-${yt_blob_def:+${yt_blob_def}
-}--new
+${yt_blob_def:+NFQWS_BASE_ARGS="\${NFQWS_BASE_ARGS} ${yt_blob_def}"
+}NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
+--new
 --filter-tcp=443 --filter-l7=tls
 --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com
 --hostlist-exclude=/etc/nfqws2/lists/exclude.list
@@ -4030,14 +4032,21 @@ EOF
       mkdir -p /etc/nfqws2/lua
       [ -s /etc/nfqws2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /etc/nfqws2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-compensate.lua || true; }
       [ -s /etc/nfqws2/lua/wssize-retry.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-retry.lua" /etc/nfqws2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-retry.lua || true; }
-      local n2_ws_desync=""
-      [ -s /etc/nfqws2/lua/wssize-retry.lua ] && n2_ws_desync="${n2_ws_desync}--in-range=-s1 --lua-desync=wssize_first_retry "
-      [ -s /etc/nfqws2/lua/wssize-compensate.lua ] && n2_ws_desync="${n2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
+      local n2_ws_init="" n2_ws_desync=""
+      if [ -s /etc/nfqws2/lua/wssize-retry.lua ]; then
+        n2_ws_init="${n2_ws_init}--ipcache-hostname --lua-init=@/etc/nfqws2/lua/wssize-retry.lua "
+        n2_ws_desync="${n2_ws_desync}--in-range=-s1 --lua-desync=wssize_first_retry "
+      fi
+      if [ -s /etc/nfqws2/lua/wssize-compensate.lua ]; then
+        n2_ws_init="${n2_ws_init}--lua-init=@/etc/nfqws2/lua/wssize-compensate.lua "
+        n2_ws_desync="${n2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
+      fi
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
       cat >> "$n2_conf" <<EOF
 # BEGIN nfqws-menu YT-Fix
 # YT-Fix: googlevideo_ws
-NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
+${n2_ws_init:+NFQWS_BASE_ARGS="\${NFQWS_BASE_ARGS} ${n2_ws_init% }"
+}NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --name=GooglevideoWS
 --filter-tcp=443
@@ -4049,12 +4058,6 @@ ${n2_ws_desync}--in-range=x --out-range=a
 --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"
 # END nfqws-menu YT-Fix
 EOF
-      if [ -s /etc/nfqws2/lua/wssize-compensate.lua ] && ! grep -q 'wssize-compensate.lua' "$n2_conf" 2>/dev/null; then
-        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/wssize-compensate.lua |' "$n2_conf" 2>/dev/null || true
-      fi
-      if [ -s /etc/nfqws2/lua/wssize-retry.lua ] && ! grep -q 'wssize-retry.lua' "$n2_conf" 2>/dev/null; then
-        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--ipcache-hostname --lua-init=@/etc/nfqws2/lua/wssize-retry.lua |' "$n2_conf" 2>/dev/null || true
-      fi
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
     elif [ "$mode" = "zero64" ]; then
@@ -4064,8 +4067,8 @@ EOF
       cat >> "$n2_conf" <<'EOF'
 # BEGIN nfqws-menu YT-Fix
 # YT-Fix: zero64
+NFQWS_BASE_ARGS="${NFQWS_BASE_ARGS} --blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
 NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
---blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
 --new
 --filter-tcp=443 --filter-l7=tls
 --hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com
@@ -4177,7 +4180,7 @@ EOF
       [ "$mode" = "circular_lite" ] && blobs="${z2_blob_def:-}${blobs}"
       [ "$mode" = "googlevideo_ws" ] && blobs="${z2_ws_init:-}${blobs}"
       [ "$mode" = "zero64" ] && blobs="${z2_zero_def:-}${blobs}"
-      rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
+      rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
       # Вырезаем старые профили, относящиеся только к zapret-hosts-google.txt / googlevideo.com (чтобы не было дублей)
       if [ -n "$rest_opt" ]; then
         rest_opt=$(printf '%s' "$rest_opt" | awk '
@@ -4283,19 +4286,21 @@ _yt_toggle_cdn_observer() {
     chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
 
     backup_file "$n2_conf"
+    local obs_n2_init=""
     if ! grep -q 'yt-cdn-observe.lua' "$n2_conf" 2>/dev/null; then
-      local init_str="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/etc/nfqws2/lists/youtube-cdn-ip.list' --lua-init=@/etc/nfqws2/lua/yt-cdn-observe.lua "
-      sed -i "s|^NFQWS_BASE_ARGS=\"|NFQWS_BASE_ARGS=\"${init_str}|" "$n2_conf" 2>/dev/null || true
+      obs_n2_init="--writable=/tmp/nfqws2-yt-observe --lua-init=yt_cdn_observe_mode='log_add' --lua-init=yt_cdn_list_path='/etc/nfqws2/lists/youtube-cdn-ip.list' --lua-init=@/etc/nfqws2/lua/yt-cdn-observe.lua"
     fi
     _ensure_trailing_newline "$n2_conf"
-    cat >> "$n2_conf" <<'EOF'
+    cat >> "$n2_conf" <<EOF
 # BEGIN nfqws-menu YT-Observe
-NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+${obs_n2_init:+NFQWS_BASE_ARGS="\${NFQWS_BASE_ARGS} ${obs_n2_init}"
+}NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --name=yt-cdn-observe
 --filter-tcp=443
 --ipset=/etc/nfqws2/lists/youtube-cdn-ip.list
 --ipset-ip=0.0.0.0/32
+--payload=all
 --in-range=a
 --lua-desync=yt_cdn_observe
 --in-range=x
@@ -4305,6 +4310,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --new
 --filter-tcp=443
 --hostlist-domains=googlevideo.com
+--payload=all
 --in-range=a
 --lua-desync=yt_cdn_observe
 --in-range=x
@@ -4447,13 +4453,15 @@ _yt_toggle_tls_watchdog() {
     if grep -q '# BEGIN nfqws-menu YT-Watchdog' "$n2_conf" 2>/dev/null; then
       awk '/^# BEGIN nfqws-menu YT-Watchdog/{skip=1;next}/^# END nfqws-menu YT-Watchdog/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_wd.tmp" && mv -f "${MENU_TMPDIR}/n2_wd.tmp" "$n2_conf"
     fi
+    local wd_n2_init=""
     if ! grep -q 'tls-watchdog.lua' "$n2_conf" 2>/dev/null; then
-      sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/tls-watchdog.lua |' "$n2_conf" 2>/dev/null || true
+      wd_n2_init="--lua-init=@/etc/nfqws2/lua/tls-watchdog.lua"
     fi
     _ensure_trailing_newline "$n2_conf"
     cat >> "$n2_conf" <<EOF
 # BEGIN nfqws-menu YT-Watchdog
-NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
+${wd_n2_init:+NFQWS_BASE_ARGS="\${NFQWS_BASE_ARGS} ${wd_n2_init}"
+}NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com
 --payload=all
@@ -4510,7 +4518,7 @@ EOF
 
 _yt_apply_ggc_nft() {
   local ip_list="$1" nft_file="$2" ips="" line
-  while IFS= read -r line; do
+  while IFS= read -r line || [ -n "$line" ]; do
     _is_valid_ipv4 "$line" || continue
     ips="${ips}${ips:+, }${line}"
   done < "$ip_list"
@@ -4646,8 +4654,8 @@ menu_youtube_ggc_fix() {
 
     local obs_st="${DIM}выключен${NC}" obs_cnt=0
     if grep -q '# BEGIN nfqws-menu YT-Observe' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_observe" ]; then
-      [ -f /etc/nfqws2/lists/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /etc/nfqws2/lists/youtube-cdn-ip.list 2>/dev/null || echo 0)
-      [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || echo 0)
+      [ -f /etc/nfqws2/lists/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /etc/nfqws2/lists/youtube-cdn-ip.list 2>/dev/null | tr -d ' ')
+      [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] && obs_cnt=$(wc -l < /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null | tr -d ' ')
       obs_st="${GREEN}включён (поймано IP: ${obs_cnt})${NC}"
     fi
 
@@ -4745,7 +4753,7 @@ EOF
       3)
         read_menu "Введите зависший GGC-домен (например rr3---sn-xxx.googlevideo.com): " || continue
         local host
-        host=$(printf '%s' "$CHOICE" | tr -d ' \t\r\n' | sed -E 's#^https?://##; s#/.*##')
+        host=$(printf '%s' "$CHOICE" | tr -d ' \t\r\n' | sed -E 's#^https?://##; s#/.*##; s#:.*##')
         [ -z "$host" ] && continue
         case "$host" in
           *.googlevideo.com) ;;
