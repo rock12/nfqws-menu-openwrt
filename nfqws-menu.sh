@@ -5257,14 +5257,21 @@ _warp_apply_conf_to_uci() {
   uci set "network.${peer_name}.route_allowed_ips=0"
   uci commit network
   _warp_ensure_fw_zone "$ifc"
+  command -v modprobe >/dev/null 2>&1 && modprobe "$proto" >/dev/null 2>&1 || true
   ifdown "$ifc" >/dev/null 2>&1 || true
   /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "$ifc" >/dev/null 2>&1 || true
-  info "Интерфейс '${ifc}' (${proto}, endpoint: ${ep_host}:${ep_port}, route_allowed_ips=0) поднят."
+  sleep 1
+  if ! _warp_iface_is_up "$ifc"; then
+    /etc/init.d/network restart >/dev/null 2>&1 || true
+    sleep 2
+    ifup "$ifc" >/dev/null 2>&1 || true
+  fi
+  info "Интерфейс '${ifc}' (${proto}, endpoint: ${ep_host}:${ep_port}, route_allowed_ips=0) настроен."
 }
 
 _warp_auto_bootstrap() {
-  local ifc="${1:-warp0}" scan_bin="" proto="wireguard" pkg_updated=0
+  local ifc="${1:-warp0}" scan_bin="" proto="wireguard" pkg_updated=0 installed_proto_pkg=0
   command -v uci >/dev/null 2>&1 || { error "Требуется OpenWrt (uci)."; return 1; }
 
   # 1. Проверяем/ставим kmod-amneziawg + amneziawg-tools (или fallback на WireGuard)
@@ -5272,15 +5279,15 @@ _warp_auto_bootstrap() {
     info "AmneziaWG не найден — пробую установить kmod-amneziawg и amneziawg-tools..."
     pkg_update >/dev/null 2>&1 || true
     pkg_updated=1
-    pkg_install kmod-amneziawg amneziawg-tools >/dev/null 2>&1 || true
+    pkg_install kmod-amneziawg amneziawg-tools >/dev/null 2>&1 && installed_proto_pkg=1 || true
     if ! _warp_awg_ready && [ "${CLI_MODE:-0}" -eq 0 ]; then
       if confirm_yes "kmod-amneziawg не найден в стандартном фиде. Запустить установщик awg-openwrt (иначе использую WireGuard)?"; then
-        run_awg_install || true
+        run_awg_install && installed_proto_pkg=1 || true
       fi
     fi
     if ! _warp_awg_ready && ! _warp_wg_ready; then
       warn "Использую стандартный WireGuard (установка kmod-wireguard + wireguard-tools)..."
-      pkg_install kmod-wireguard wireguard-tools || true
+      pkg_install kmod-wireguard wireguard-tools && installed_proto_pkg=1 || true
     fi
   fi
   if _warp_awg_ready; then
@@ -5290,6 +5297,11 @@ _warp_auto_bootstrap() {
   else
     error "Не удалось установить ни AmneziaWG, ни WireGuard. Попробуйте установить AmneziaWG вручную в меню [17]."
     return 1
+  fi
+  if [ "$installed_proto_pkg" -eq 1 ]; then
+    command -v modprobe >/dev/null 2>&1 && modprobe "$proto" >/dev/null 2>&1 || true
+    /etc/init.d/network restart >/dev/null 2>&1 || true
+    sleep 2
   fi
 
   # 1.5. Убеждаемся, что установлен curl (нужен для проверки туннеля и warp-watchdog)
@@ -5350,6 +5362,35 @@ _warp_auto_bootstrap() {
       else
         warn "Туннель '${ifc}' пока не отвечает — Watchdog подхватит и переключит endpoint автоматически."
       fi
+    fi
+  else
+    # Интерфейс уже есть в UCI — убеждаемся, что он поднят и отвечает
+    if ! _warp_iface_is_up "$ifc"; then
+      local cur_proto
+      cur_proto=$(uci -q get "network.${ifc}.proto")
+      info "Интерфейс '${ifc}' (${cur_proto:-?}) сейчас DOWN — пробую поднять..."
+      command -v modprobe >/dev/null 2>&1 && [ -n "$cur_proto" ] && modprobe "$cur_proto" >/dev/null 2>&1 || true
+      _warp_ensure_fw_zone "$ifc"
+      /etc/init.d/network reload >/dev/null 2>&1 || true
+      ifup "$ifc" >/dev/null 2>&1 || true
+      sleep 2
+      if ! _warp_iface_is_up "$ifc"; then
+        /etc/init.d/network restart >/dev/null 2>&1 || true
+        sleep 2
+        ifup "$ifc" >/dev/null 2>&1 || true
+        sleep 1
+      fi
+      if ! _warp_iface_is_up "$ifc"; then
+        warn "Не удалось поднять '${ifc}'. Диагностика ifstatus ${ifc}:"
+        ifstatus "$ifc" 2>/dev/null | grep -E '"errors"|"code"|"up"|"pending"' | head -n 6 | sed 's/^/  /' || true
+        return 1
+      fi
+    fi
+    if ! _warp_check_tunnel_health "$ifc"; then
+      local cur_peer
+      cur_peer=$(_warp_find_peer_section "$ifc")
+      warn "Туннель '${ifc}' поднят, но endpoint не отвечает — подбираю рабочий endpoint..."
+      [ -n "$cur_peer" ] && _warp_manual_switch_ep "$ifc" "$cur_peer"
     fi
   fi
   return 0
