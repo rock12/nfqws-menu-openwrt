@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.74-openwrt
+# Версия: 1.0.75-openwrt
 
-SCRIPT_VERSION="1.0.74-openwrt"
+SCRIPT_VERSION="1.0.75-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4057,6 +4057,26 @@ EOF
       fi
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
+    elif [ "$mode" = "zero64" ]; then
+      mkdir -p /etc/nfqws2/lists
+      [ -f /etc/nfqws2/lists/exclude.list ] || : > /etc/nfqws2/lists/exclude.list
+      [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
+      cat >> "$n2_conf" <<'EOF'
+# BEGIN nfqws-menu YT-Fix
+# YT-Fix: zero64
+NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+--blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+--new
+--filter-tcp=443 --filter-l7=tls
+--hostlist-domains=googlevideo.com,gvt1.com,youtube.com,youtu.be,ytimg.com,ggpht.com
+--hostlist-exclude=/etc/nfqws2/lists/exclude.list
+--payload=tls_client_hello
+--lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd
+--lua-desync=multidisorder:pos=midsld"
+# END nfqws-menu YT-Fix
+EOF
+      service_restart /etc/init.d/nfqws2-keenetic
+      applied=1
     else
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
@@ -4138,6 +4158,14 @@ EOF
         fi
         uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
         block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all ${z2_ws_desync}--in-range=x --out-range=a --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
+      elif [ "$mode" = "zero64" ]; then
+        if [ -f "${MENU_DIR}/z2_yt_observe" ] || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
+          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+        else
+          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
+        fi
+        local z2_zero_def="--blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 "
+        block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld"
       else
         uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
@@ -4145,9 +4173,10 @@ EOF
       local blobs rest_opt new_opt flat_opt
       block="${block#--new }"
       flat_opt=$(printf '%s' "$cur_opt" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | grep -vE '^--blob=yt_google:|^--lua-init=@/opt/zapret2/lua/wssize-(compensate|retry)\.lua$' | tr '\n' ' ' || true)
+      blobs=$(printf '%s' "$flat_opt" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+' 2>/dev/null | grep -vE '^--blob=(yt_google|zero64):|^--lua-init=@/opt/zapret2/lua/wssize-(compensate|retry)\.lua$' | tr '\n' ' ' || true)
       [ "$mode" = "circular_lite" ] && blobs="${z2_blob_def:-}${blobs}"
       [ "$mode" = "googlevideo_ws" ] && blobs="${z2_ws_init:-}${blobs}"
+      [ "$mode" = "zero64" ] && blobs="${z2_zero_def:-}${blobs}"
       rest_opt=$(printf '%s' "$flat_opt" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
       # Вырезаем старые профили, относящиеся только к zapret-hosts-google.txt / googlevideo.com (чтобы не было дублей)
       if [ -n "$rest_opt" ]; then
@@ -4599,6 +4628,8 @@ menu_youtube_ggc_fix() {
       yt_prof="${GREEN}Без fake (multidisorder + drop QUIC)${NC}"
     elif grep -q '# YT-Fix: googlevideo_ws' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "googlevideo_ws" ]; then
       yt_prof="${GREEN}GooglevideoWS (wssize-compensate + wssize-retry)${NC}"
+    elif grep -q '# YT-Fix: zero64' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "zero64" ]; then
+      yt_prof="${GREEN}Zero64 (64B фейк + badsum + multidisorder)${NC}"
     elif grep -q '# YT-Fix: wssize' /etc/nfqws2/nfqws2.conf 2>/dev/null || [ "$(cat "${MENU_DIR}/z2_yt_mode" 2>/dev/null)" = "wssize" ]; then
       yt_prof="${GREEN}WSSize (wsize=1:scale=6 + multidisorder)${NC}"
     fi
@@ -4651,6 +4682,7 @@ menu_youtube_ggc_fix() {
     echo " 13) Fail-fast для зависших GGC: таймер 300/500/750/1000мс или автоподбор (tls-watchdog)"
     echo " 14) Блокировка мёртвых GGC IP через nftables (TCP RST, 99-ggc-block.nft)"
     echo " 15) Профиль GooglevideoWS (wssize-compensate + wssize-retry из Flowseal 2.0)"
+    echo " 16) Профиль YouTube Zero64 (64B нулевой фейк + badsum + multidisorder)"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -4864,6 +4896,14 @@ EOF
       15)
         if _yt_apply_custom_profile "googlevideo_ws"; then
           info "Профиль GooglevideoWS (wssize-compensate + wssize-retry) применён!"
+        else
+          warn "Не найден установленный nfqws2-keenetic или zapret2."
+        fi
+        pause
+        ;;
+      16)
+        if _yt_apply_custom_profile "zero64"; then
+          info "Профиль YouTube Zero64 (64B нулевой фейк + badsum + multidisorder) применён!"
         else
           warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
