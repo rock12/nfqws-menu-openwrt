@@ -5399,9 +5399,7 @@ menu_warp_ggc_routing() {
           local auto_subs
           auto_subs=$(_warp_auto_foreign_ggc)
           [ -n "$cur_subs" ] && auto_subs=$(_warp_merge_subnets "${cur_subs} ${auto_subs}")
-          if _warp_prompt_subnets "$auto_subs"; then
-            _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" && _warp_install_watchdog "$ifc"
-          fi
+          _warp_apply_ggc_routes "$ifc" "$auto_subs" && _warp_install_watchdog "$ifc"
         fi
         pause
         ;;
