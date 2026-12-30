@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.72-openwrt
+# Версия: 1.0.73-openwrt
 
-SCRIPT_VERSION="1.0.72-openwrt"
+SCRIPT_VERSION="1.0.73-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1341,7 +1341,7 @@ zapret2_apply_balanced_preset() {
   chown daemon /opt/zapret2/ipset/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || true
   chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
 
-  local b_tls="fake_default_tls" b_quic="fake_default_quic" b_max="" seq_max="" seq_tls="" b_stun="fake_default_udp" b_disc="fake_default_udp" blobs=""
+  local b_tls="fake_default_tls" b_disc_tls="fake_default_tls" b_quic="fake_default_quic" b_max="" seq_max="" seq_tls="" b_stun="fake_default_udp" b_disc="fake_default_udp" blobs=""
   local wd_ms obs_hook=""
   wd_ms=$(cat "${MENU_DIR}/z2_yt_watchdog_ms" 2>/dev/null || echo 750)
   case "$wd_ms" in ''|*[!0-9]*) wd_ms=750 ;; esac
@@ -1357,10 +1357,19 @@ zapret2_apply_balanced_preset() {
     blobs="${blobs}--lua-init=@/opt/zapret2/lua/tls-watchdog.lua
 "
   fi
-  if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+  if [ -s /opt/zapret2/files/fake/tls_clienthello_custom.bin ]; then
     b_tls="yt_google"
-    seq_tls="seqovl=681:seqovl_pattern=yt_google"
+    blobs="${blobs}--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_custom.bin
+"
+  elif [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+    b_tls="yt_google"
     blobs="${blobs}--blob=yt_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin
+"
+  fi
+  if [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
+    b_disc_tls="tls_google"
+    seq_tls="seqovl=681:seqovl_pattern=tls_google"
+    blobs="${blobs}--blob=tls_google:@/opt/zapret2/files/fake/tls_clienthello_www_google_com.bin
 "
   else
     seq_tls="seqovl=1"
@@ -1389,13 +1398,13 @@ zapret2_apply_balanced_preset() {
 
   local opt wd_hook="" stun_fake_line=""
   [ "$b_stun" != "fake_default_udp" ] && stun_fake_line="--lua-desync=fake:blob=${b_stun}:repeats=8:tcp_ts=-600000:tcp_ts_up "
-  [ -s /opt/zapret2/lua/tls-watchdog.lua ] && wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=${wd_ms} "
-  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${obs_hook}${wd_hook}--in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --in-range=-s5556 --out-range=-s34228 --lua-desync=circular:fails=2:time=300:retrans=2:maxseq=16384:nld=3 --in-range=x --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=1:strategy=1 --lua-desync=multidisorder:pos=midsld:strategy=1 --lua-desync=multidisorder:pos=midsld,endhost-3:strategy=2 --lua-desync=fake:blob=${b_max}:repeats=6:tcp_ts=-600000:tcp_ts_up:strategy=3 --lua-desync=multisplit:pos=1:${seq_max}:strategy=3
+  [ -s /opt/zapret2/lua/tls-watchdog.lua ] && wd_hook="--payload=all --in-range=-s5556 --out-range=-s16384 --lua-desync=tls_watchdog:timeout=${wd_ms} --in-range=x --out-range=a "
+  opt="${blobs}--filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt ${obs_hook}${wd_hook}--payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:tls_mod=rnd,dupsid,sni=www.google.com:badsum:repeats=2 --lua-desync=multidisorder:pos=midsld
 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello ${stun_fake_line}--lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop
 --new --filter-tcp=80,443 --filter-l7=http,tls <HOSTLIST> --payload=tls_client_hello ${stun_fake_line}--lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max} --payload=http_req --lua-desync=fake:blob=${b_max}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_max}
 --new --filter-udp=443 --filter-l7=quic <HOSTLIST_NOAUTO> --payload=quic_initial --lua-desync=fake:blob=${b_quic}:repeats=11
---new --filter-tcp=2053,2083,2087,2096,8443 --filter-l7=tls <HOSTLIST> --payload=tls_client_hello --lua-desync=fake:blob=${b_tls}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_tls}
+--new --filter-tcp=2053,2083,2087,2096,8443 --filter-l7=tls <HOSTLIST> --payload=tls_client_hello --lua-desync=fake:blob=${b_disc_tls}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_tls}
 --new --filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=${b_disc}:repeats=6"
 
   backup_file /etc/config/zapret2
@@ -4324,6 +4333,7 @@ _yt_toggle_tls_watchdog() {
   echo "  4) Автоподбор таймера по реальному TLS (curl time_appconnect)"
   [ "$is_on" -eq 1 ] && echo "  5) Отключить tls-watchdog"
   echo "  6) Включить / обновить таймер: 300 мс (для низкого пинга ~30–50 мс)"
+  echo "  7) Включить / обновить таймер: 1100 мс (для высокого пинга / мобильных сетей)"
   echo "  0) Назад"
   read_menu "Выберите [0]: " || return 0
   case "$CHOICE" in
@@ -4331,6 +4341,7 @@ _yt_toggle_tls_watchdog() {
     2) wd_ms=500 ;;
     3) wd_ms=1000 ;;
     6) wd_ms=300 ;;
+    7) wd_ms=1100 ;;
     4)
       command -v curl >/dev/null 2>&1 || { error "Требуется curl."; return 1; }
       info "Замер TLS рукопожатия (time_appconnect) до рабочих GGC-кэшей..."
