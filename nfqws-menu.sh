@@ -4624,10 +4624,13 @@ WARP_GGC_DEFAULT_SUBNETS="74.125.0.0/16 173.194.0.0/16 172.217.0.0/16"
 _warp_find_iface() {
   local ifc=""
   if command -v uci >/dev/null 2>&1; then
-    [ -n "$(uci -q get network.warp 2>/dev/null)" ] && { echo "warp"; return 0; }
-    ifc=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)\.proto=['\"]\?\(amneziawg\|wireguard\)['\"]\?$/\1/p" | head -n 1)
+    [ "$(uci -q get network.warp 2>/dev/null)" = "interface" ] && { echo "warp"; return 0; }
+    [ "$(uci -q get network.warp0 2>/dev/null)" = "interface" ] && { echo "warp0"; return 0; }
+    ifc=$(uci show network 2>/dev/null | sed -nE "s/^network\.(warp[^.=]*)\.proto=['\"]?(amneziawg|wireguard)['\"]?$/\1/p" | head -n 1)
+    [ -n "$ifc" ] && { echo "$ifc"; return 0; }
+    ifc=$(uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]+)\.proto=['\"]?(amneziawg|wireguard)['\"]?$/\1/p" | head -n 1)
   fi
-  echo "${ifc:-warp}"
+  echo "${ifc:-warp0}"
 }
 
 _warp_find_peer_section() {
@@ -4635,9 +4638,7 @@ _warp_find_peer_section() {
   [ -z "$ifc" ] && return 1
   if command -v uci >/dev/null 2>&1; then
     [ -n "$(uci -q get "network.${ifc}_peer" 2>/dev/null)" ] && { echo "${ifc}_peer"; return 0; }
-    peer=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=\(amneziawg\|wireguard\)_${ifc}$/\1/p" | head -n 1)
-    [ -n "$peer" ] && { echo "$peer"; return 0; }
-    peer=$(uci show network 2>/dev/null | sed -n "s/^network\.\([^.=]*\)=\(amneziawg\|wireguard\)_[^.]*$/\1/p" | head -n 1)
+    peer=$(uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]+)=(amneziawg|wireguard)_${ifc}$/\1/p" | head -n 1)
   fi
   echo "$peer"
 }
@@ -4645,7 +4646,7 @@ _warp_find_peer_section() {
 _warp_ggc_routes_count() {
   local cnt=0
   if command -v uci >/dev/null 2>&1; then
-    cnt=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null || echo 0)
+    cnt=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null) || cnt=0
   fi
   echo "${cnt:-0}"
 }
@@ -4666,40 +4667,75 @@ _warp_ensure_fw_zone() {
   fi
 }
 
+_warp_valid_cidr() {
+  local cidr="$1" ip pfx o1 o2 o3 o4 rest IFS
+  printf '%s' "$cidr" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' || return 1
+  case "$cidr" in
+    */*)
+      ip="${cidr%/*}"
+      pfx="${cidr#*/}"
+      [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 32 ] 2>/dev/null || return 1
+      ;;
+    *)
+      ip="$cidr"
+      ;;
+  esac
+  IFS='.'
+  set -- $ip
+  o1="$1"; o2="$2"; o3="$3"; o4="$4"; rest="$5"
+  [ -z "$rest" ] || return 1
+  for pfx in "$o1" "$o2" "$o3" "$o4"; do
+    [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 255 ] 2>/dev/null || return 1
+  done
+  return 0
+}
+
 _warp_apply_ggc_routes() {
-  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr
+  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list=""
   command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
   if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
     error "Интерфейс '${ifc}' не найден в /etc/config/network. Сначала настройте WARP в меню [8 → 5]."
     return 1
   fi
-  peer=$(_warp_find_peer_section "$ifc")
-  if [ -n "$peer" ] && [ "$(uci -q get "network.${peer}.route_allowed_ips" 2>/dev/null)" = "1" ]; then
-    uci set "network.${peer}.route_allowed_ips=0"
-    warn "Для '${peer}' выставлен route_allowed_ips=0 (чтобы через WARP шли только зарубежные GGC, а остальное — через nfqws/zapret2)."
-  fi
-  for sec in $(uci show network 2>/dev/null | sed -n 's/^network\.\(warp_r[0-9]*\)=route$/\1/p'); do
-    uci -q delete "network.${sec}" || true
-  done
+  subnets=$(printf '%s' "$subnets" | tr ',' ' ')
   for cidr in $subnets; do
-    case "$cidr" in
-      *.*.*.*/*|*.*.*.*)
-        i=$((i + 1))
-        uci set "network.warp_r${i}=route"
-        uci set "network.warp_r${i}.interface=${ifc}"
-        uci set "network.warp_r${i}.target=${cidr}"
-        ;;
-    esac
+    if _warp_valid_cidr "$cidr"; then
+      case "$cidr" in
+        */*) ;;
+        *) cidr="${cidr}/32" ;;
+      esac
+      valid_list="${valid_list:+${valid_list} }${cidr}"
+      i=$((i + 1))
+    else
+      warn "Пропущена некорректная подсеть: ${cidr}"
+    fi
   done
   if [ "$i" -eq 0 ]; then
     error "Не задано ни одной корректной подсети."
     return 1
   fi
+  peer=$(_warp_find_peer_section "$ifc")
+  if [ -n "$peer" ] && [ "$(uci -q get "network.${peer}.route_allowed_ips" 2>/dev/null)" = "1" ]; then
+    uci set "network.${peer}.route_allowed_ips=0"
+    rai_changed=1
+    warn "Для '${peer}' выставлен route_allowed_ips=0 (чтобы через WARP шли только зарубежные GGC, а остальное — через nfqws/zapret2)."
+  fi
+  for sec in $(uci show network 2>/dev/null | sed -n 's/^network\.\(warp_r[0-9]*\)=route$/\1/p'); do
+    uci -q delete "network.${sec}" || true
+  done
+  i=0
+  for cidr in $valid_list; do
+    i=$((i + 1))
+    uci set "network.warp_r${i}=route"
+    uci set "network.warp_r${i}.interface=${ifc}"
+    uci set "network.warp_r${i}.target=${cidr}"
+  done
   uci commit network
   _warp_ensure_fw_zone "$ifc"
+  [ "$rai_changed" -eq 1 ] && { ifdown "$ifc" >/dev/null 2>&1 || true; }
   /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "$ifc" >/dev/null 2>&1 || true
-  info "Маршруты зарубежных GGC (${i} шт.) через '${ifc}' применены: ${subnets}"
+  info "Маршруты зарубежных GGC (${i} шт.) через '${ifc}' применены: ${valid_list}"
 }
 
 _warp_remove_ggc_routes() {
@@ -4715,6 +4751,47 @@ _warp_remove_ggc_routes() {
   else
     info "Маршруты WARP GGC не найдены."
   fi
+}
+
+_warp_iface_is_up() {
+  ip link show dev "$1" 2>/dev/null | grep -qE '[<,]UP[,>]'
+}
+
+_warp_check_tunnel_health() {
+  local ifc="$1" test_ip="1.0.0.1" tmp_r=0 rc=1
+  _warp_iface_is_up "$ifc" || return 1
+  if ! ip -4 route get "$test_ip" 2>/dev/null | grep -qE "(^|[[:space:]])dev[[:space:]]+${ifc}([[:space:]]|$)"; then
+    if [ -z "$(ip -4 route show "${test_ip}/32" 2>/dev/null)" ]; then
+      ip -4 route add "${test_ip}/32" dev "$ifc" 2>/dev/null && tmp_r=1
+    elif [ -z "$(ip -4 route show "1.1.1.1/32" 2>/dev/null)" ]; then
+      test_ip="1.1.1.1"
+      ip -4 route add "${test_ip}/32" dev "$ifc" 2>/dev/null && tmp_r=1
+    fi
+  fi
+  if curl -4 -fsS --interface "$ifc" --connect-timeout 4 --max-time 6 -o /dev/null "https://${test_ip}/cdn-cgi/trace" 2>/dev/null; then
+    rc=0
+  fi
+  [ "$tmp_r" -eq 1 ] && ip -4 route del "${test_ip}/32" dev "$ifc" 2>/dev/null || true
+  return "$rc"
+}
+
+_warp_scan_best_ep() {
+  local sbin="$1" ifc="$2" p_proto p_jc p_jmin p_jmax p_i1
+  p_proto=$(uci -q get "network.${ifc}.proto")
+  if [ "$p_proto" = "amneziawg" ]; then
+    p_jc=$(uci -q get "network.${ifc}.awg_jc")
+    p_jmin=$(uci -q get "network.${ifc}.awg_jmin")
+    p_jmax=$(uci -q get "network.${ifc}.awg_jmax")
+    p_i1=$(uci -q get "network.${ifc}.awg_i1")
+    set -- scan -proto awg -no-report -best
+    [ -n "$p_jc" ] && set -- "$@" -jc "$p_jc"
+    [ -n "$p_jmin" ] && set -- "$@" -jmin "$p_jmin"
+    [ -n "$p_jmax" ] && set -- "$@" -jmax "$p_jmax"
+    [ -n "$p_i1" ] && set -- "$@" -i1 "$p_i1"
+  else
+    set -- scan -proto wg -no-report -best
+  fi
+  (cd /tmp 2>/dev/null || true; "$sbin" "$@" 2>/dev/null) | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$" | tail -n 1
 }
 
 _warp_install_watchdog() {
@@ -4736,8 +4813,14 @@ _warp_install_watchdog() {
   cat > "$WARP_WATCHDOG_BIN" <<EOF
 #!/bin/sh
 # Автомониторинг и замена endpoint для WARP (${ifc}/${peer})
+PATH="/usr/sbin:/usr/bin:/sbin:/bin"
 
 LOCK="/var/run/warp-watchdog.lock"
+TMP_ROUTE_IP=""
+cleanup() {
+  [ -n "\$TMP_ROUTE_IP" ] && ip -4 route del "\${TMP_ROUTE_IP}/32" dev "\$IFACE" 2>/dev/null || true
+  rm -f "\$LOCK"
+}
 if [ -f "\$LOCK" ]; then
   OLD_PID=\$(cat "\$LOCK" 2>/dev/null)
   if [ -n "\$OLD_PID" ] && kill -0 "\$OLD_PID" 2>/dev/null; then
@@ -4745,15 +4828,31 @@ if [ -f "\$LOCK" ]; then
   fi
 fi
 echo \$\$ > "\$LOCK"
-trap 'rm -f "\$LOCK"' EXIT
+trap 'cleanup' EXIT INT TERM HUP
 
 IFACE="${ifc}"
 PEER="${peer}"
 SCAN_BIN="${scan_bin}"
 
 check_warp() {
-  curl -4 -fsS --interface "\$IFACE" --max-time 5 -o /dev/null "https://www.gstatic.com/generate_204" 2>/dev/null || \
-  curl -4 -fsS --interface "\$IFACE" --max-time 5 -o /dev/null "https://1.0.0.1/cdn-cgi/trace" 2>/dev/null
+  local test_ip="1.0.0.1" rc=1
+  ip link show dev "\$IFACE" 2>/dev/null | grep -qE '[<,]UP[,>]' || return 1
+  if ! ip -4 route get "\$test_ip" 2>/dev/null | grep -qE "(^|[[:space:]])dev[[:space:]]+\${IFACE}([[:space:]]|\$)"; then
+    if [ -z "\$(ip -4 route show "\${test_ip}/32" 2>/dev/null)" ]; then
+      ip -4 route add "\${test_ip}/32" dev "\$IFACE" 2>/dev/null && TMP_ROUTE_IP="\$test_ip"
+    elif [ -z "\$(ip -4 route show "1.1.1.1/32" 2>/dev/null)" ]; then
+      test_ip="1.1.1.1"
+      ip -4 route add "\${test_ip}/32" dev "\$IFACE" 2>/dev/null && TMP_ROUTE_IP="\$test_ip"
+    fi
+  fi
+  if curl -4 -fsS --interface "\$IFACE" --connect-timeout 4 --max-time 6 -o /dev/null "https://\${test_ip}/cdn-cgi/trace" 2>/dev/null; then
+    rc=0
+  fi
+  if [ -n "\$TMP_ROUTE_IP" ]; then
+    ip -4 route del "\${TMP_ROUTE_IP}/32" dev "\$IFACE" 2>/dev/null || true
+    TMP_ROUTE_IP=""
+  fi
+  return "\$rc"
 }
 
 if check_warp; then
@@ -4769,17 +4868,21 @@ fi
 logger -t warp-watchdog "WARP endpoint unreachable on \$IFACE, scanning for a new endpoint..."
 
 PROTO=\$(uci -q get "network.\${IFACE}.proto")
+JC=\$(uci -q get "network.\${IFACE}.awg_jc")
+JMIN=\$(uci -q get "network.\${IFACE}.awg_jmin")
+JMAX=\$(uci -q get "network.\${IFACE}.awg_jmax")
 I1=\$(uci -q get "network.\${IFACE}.awg_i1")
 cd /tmp || exit 1
 if [ "\$PROTO" = "amneziawg" ]; then
-  if [ -n "\$I1" ]; then
-    BEST=\$("\$SCAN_BIN" scan -proto awg -no-report -i1 "\$I1" -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
-  else
-    BEST=\$("\$SCAN_BIN" scan -proto awg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
-  fi
+  set -- scan -proto awg -no-report -best
+  [ -n "\$JC" ] && set -- "\$@" -jc "\$JC"
+  [ -n "\$JMIN" ] && set -- "\$@" -jmin "\$JMIN"
+  [ -n "\$JMAX" ] && set -- "\$@" -jmax "\$JMAX"
+  [ -n "\$I1" ] && set -- "\$@" -i1 "\$I1"
 else
-  BEST=\$("\$SCAN_BIN" scan -proto wg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
+  set -- scan -proto wg -no-report -best
 fi
+BEST=\$("\$SCAN_BIN" "\$@" 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+\$" | tail -n 1)
 
 if [ -z "\$BEST" ]; then
   logger -t warp-watchdog "Scan failed: no working endpoint found"
@@ -4793,22 +4896,27 @@ CUR_PORT=\$(uci -q get "network.\${PEER}.endpoint_port")
 
 if [ "\$NEW_IP" = "\$CUR_IP" ] && [ "\$NEW_PORT" = "\$CUR_PORT" ]; then
   logger -t warp-watchdog "Best endpoint unchanged (\$BEST), restarting \$IFACE"
-  ifup "\$IFACE" >/dev/null 2>&1
+  ifdown "\$IFACE" >/dev/null 2>&1 || true
+  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ifup "\$IFACE" >/dev/null 2>&1 || true
   exit 0
 fi
 
 uci set "network.\${PEER}.endpoint_host=\$NEW_IP"
 uci set "network.\${PEER}.endpoint_port=\$NEW_PORT"
 uci commit network
-ifup "\$IFACE" >/dev/null 2>&1
+ifdown "\$IFACE" >/dev/null 2>&1 || true
+/etc/init.d/network reload >/dev/null 2>&1 || true
+ifup "\$IFACE" >/dev/null 2>&1 || true
 logger -t warp-watchdog "Switched WARP endpoint from \${CUR_IP}:\${CUR_PORT} to \${NEW_IP}:\${NEW_PORT}"
 EOF
   chmod 755 "$WARP_WATCHDOG_BIN"
 
-  mkdir -p /etc/crontabs
+  mkdir -p /etc/crontabs "$MENU_TMPDIR" 2>/dev/null || true
   touch /etc/crontabs/root
   if grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
-    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" && mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
+    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" || true
+    mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
   fi
   echo "*/5 * * * * ${WARP_WATCHDOG_BIN}" >> /etc/crontabs/root
   chmod 600 /etc/crontabs/root 2>/dev/null || true
@@ -4820,10 +4928,34 @@ EOF
 _warp_remove_watchdog() {
   rm -f "$WARP_WATCHDOG_BIN" /var/run/warp-watchdog.lock 2>/dev/null || true
   if [ -f /etc/crontabs/root ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
-    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" && mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
+    mkdir -p "$MENU_TMPDIR" 2>/dev/null || true
+    grep -vE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root > "${MENU_TMPDIR}/cron_warp.tmp" || true
+    mv -f "${MENU_TMPDIR}/cron_warp.tmp" /etc/crontabs/root
+    chmod 600 /etc/crontabs/root 2>/dev/null || true
     /etc/init.d/cron restart >/dev/null 2>&1 || true
   fi
   info "WARP Watchdog отключён и удалён из cron."
+}
+
+_warp_manual_switch_ep() {
+  local ifc="$1" peer="$2" sbin="" best new_ip new_port
+  [ -x /usr/bin/warpscout ] && sbin="/usr/bin/warpscout"
+  [ -z "$sbin" ] && [ -x /usr/bin/rrws ] && sbin="/usr/bin/rrws"
+  [ -n "$sbin" ] && [ -n "$peer" ] || return 1
+  info "Сканирование лучшего endpoint..."
+  best=$(_warp_scan_best_ep "$sbin" "$ifc")
+  if [ -n "$best" ]; then
+    new_ip="${best%:*}"; new_port="${best##*:}"
+    uci set "network.${peer}.endpoint_host=${new_ip}"
+    uci set "network.${peer}.endpoint_port=${new_port}"
+    uci commit network
+    ifdown "$ifc" >/dev/null 2>&1 || true
+    /etc/init.d/network reload >/dev/null 2>&1 || true
+    ifup "$ifc" >/dev/null 2>&1 || true
+    info "Endpoint обновлён на ${new_ip}:${new_port}."
+  else
+    warn "Рабочий endpoint не найден."
+  fi
 }
 
 menu_warp_ggc_routing() {
@@ -4832,7 +4964,7 @@ menu_warp_ggc_routing() {
   while :; do
     local peer="" ep="—" rai="—" r_cnt=0 wd_st="${DIM}выключен${NC}" if_st="${RED}не найден${NC}" scan_st="${RED}нет${NC}"
     if [ -n "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
-      if ip link show "$ifc" >/dev/null 2>&1; then
+      if _warp_iface_is_up "$ifc"; then
         if_st="${GREEN}${ifc} (UP)${NC}"
       else
         if_st="${YELLOW}${ifc} (DOWN)${NC}"
@@ -4887,41 +5019,20 @@ menu_warp_ggc_routing() {
         pause
         ;;
       4)
-        if ! ip link show "$ifc" >/dev/null 2>&1; then
+        if ! _warp_iface_is_up "$ifc"; then
           warn "Интерфейс '${ifc}' не поднят."
-        elif curl -4 -fsS --interface "$ifc" --max-time 6 -o /dev/null "https://www.gstatic.com/generate_204" 2>/dev/null || \
-             curl -4 -fsS --interface "$ifc" --max-time 6 -o /dev/null "https://1.0.0.1/cdn-cgi/trace" 2>/dev/null; then
+        elif _warp_check_tunnel_health "$ifc"; then
           info "Туннель '${ifc}' отвечает нормально (endpoint: ${ep})."
-          if _warp_watchdog_enabled && confirm_no "Принудительно подобрать новый лучший endpoint прямо сейчас?"; then
-            local sbin="" p_proto p_i1 best new_ip new_port
-            [ -x /usr/bin/warpscout ] && sbin="/usr/bin/warpscout"
-            [ -z "$sbin" ] && [ -x /usr/bin/rrws ] && sbin="/usr/bin/rrws"
-            if [ -n "$sbin" ] && [ -n "$peer" ]; then
-              p_proto=$(uci -q get "network.${ifc}.proto")
-              p_i1=$(uci -q get "network.${ifc}.awg_i1")
-              info "Сканирование лучшего endpoint..."
-              if [ "$p_proto" = "amneziawg" ]; then
-                best=$("$sbin" scan -proto awg -no-report ${p_i1:+-i1 "$p_i1"} -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$" | tail -n 1)
-              else
-                best=$("$sbin" scan -proto wg -no-report -best 2>/dev/null | grep -E "^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:[0-9]+$" | tail -n 1)
-              fi
-              if [ -n "$best" ]; then
-                new_ip="${best%:*}"; new_port="${best##*:}"
-                uci set "network.${peer}.endpoint_host=${new_ip}"
-                uci set "network.${peer}.endpoint_port=${new_port}"
-                uci commit network
-                ifup "$ifc" >/dev/null 2>&1 || true
-                info "Endpoint обновлён на ${new_ip}:${new_port}."
-              else
-                warn "Рабочий endpoint не найден."
-              fi
-            fi
+          if { [ -x /usr/bin/warpscout ] || [ -x /usr/bin/rrws ]; } && [ -n "$peer" ] && confirm_no "Принудительно подобрать новый лучший endpoint прямо сейчас?"; then
+            _warp_manual_switch_ep "$ifc" "$peer"
           fi
         else
           warn "Туннель '${ifc}' не отвечает!"
           if [ -x "$WARP_WATCHDOG_BIN" ] && confirm_yes "Запустить ${WARP_WATCHDOG_BIN} для автозамены endpoint?"; then
             "$WARP_WATCHDOG_BIN"
             info "Готово. Проверьте logread -e warp-watchdog."
+          elif { [ -x /usr/bin/warpscout ] || [ -x /usr/bin/rrws ]; } && [ -n "$peer" ] && confirm_yes "Подобрать новый лучший endpoint через warpscout?"; then
+            _warp_manual_switch_ep "$ifc" "$peer"
           fi
         fi
         pause
