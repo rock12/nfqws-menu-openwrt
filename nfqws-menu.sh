@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.73-openwrt
+# Версия: 1.0.74-openwrt
 
-SCRIPT_VERSION="1.0.73-openwrt"
+SCRIPT_VERSION="1.0.74-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1326,6 +1326,8 @@ zapret2_apply_balanced_preset() {
   if [ ! -s /opt/zapret2/ipset/zapret-hosts-discord.txt ]; then
     printf 'discord.com\ndiscordapp.com\ndiscord.gg\ndiscord.media\ndiscordapp.net\n' > /opt/zapret2/ipset/zapret-hosts-discord.txt
   fi
+  [ -s /opt/zapret2/files/fake/tls_clienthello_custom.bin ] || \
+    download_file "${OPENWRT_RAW_BASE}/tls_clienthello_custom.bin" /opt/zapret2/files/fake/tls_clienthello_custom.bin 2>/dev/null || true
   [ -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ] || \
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/tls_clienthello_www_google_com.bin" /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin 2>/dev/null || true
   [ -s /opt/zapret2/files/fake/tls_clienthello_max_ru.bin ] || \
