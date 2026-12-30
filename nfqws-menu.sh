@@ -4739,7 +4739,7 @@ _warp_apply_ggc_routes() {
   local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list=""
   command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
   if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
-    error "Интерфейс '${ifc}' не найден в /etc/config/network. Сначала настройте WARP в меню [14 → 5]."
+    error "Интерфейс '${ifc}' не найден в /etc/config/network. Используйте автонастройку [6 → 17 → 1] или настройте WARP в [14 → 5]."
     return 1
   fi
   subnets=$(printf '%s' "$subnets" | tr ',' ' ')
@@ -4804,6 +4804,7 @@ _warp_iface_is_up() {
 
 _warp_check_tunnel_health() {
   local ifc="$1" test_ip="1.0.0.1" tmp_r=0 rc=1
+  command -v curl >/dev/null 2>&1 || return 1
   _warp_iface_is_up "$ifc" || return 1
   if ! ip -4 route get "$test_ip" 2>/dev/null | grep -qE "(^|[[:space:]])dev[[:space:]]+${ifc}([[:space:]]|$)"; then
     if [ -z "$(ip -4 route show "${test_ip}/32" 2>/dev/null)" ]; then
@@ -4900,6 +4901,17 @@ check_warp() {
   return "\$rc"
 }
 
+if ! command -v curl >/dev/null 2>&1; then
+  logger -t warp-watchdog "curl not found, skipping check"
+  exit 1
+fi
+
+PROTO=\$(uci -q get "network.\${IFACE}.proto")
+if [ -z "\$PROTO" ]; then
+  logger -t warp-watchdog "Interface \$IFACE not found in UCI, skipping"
+  exit 0
+fi
+
 if check_warp; then
   exit 0
 fi
@@ -4912,7 +4924,6 @@ fi
 [ -x "\$SCAN_BIN" ] || { logger -t warp-watchdog "Scanner not found: \$SCAN_BIN"; exit 1; }
 logger -t warp-watchdog "WARP endpoint unreachable on \$IFACE, scanning for a new endpoint..."
 
-PROTO=\$(uci -q get "network.\${IFACE}.proto")
 JC=\$(uci -q get "network.\${IFACE}.awg_jc")
 JMIN=\$(uci -q get "network.\${IFACE}.awg_jmin")
 JMAX=\$(uci -q get "network.\${IFACE}.awg_jmax")
@@ -5167,10 +5178,20 @@ _warp_detect_ggc_subnets() {
   _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${add_list}")"
 }
 
+_warp_awg_ready() {
+  [ -n "$(find /lib/modules -name '*amneziawg*' 2>/dev/null | head -1)" ] || return 1
+  command -v awg >/dev/null 2>&1 || [ -f /lib/netifd/proto/amneziawg.sh ]
+}
+
+_warp_wg_ready() {
+  { [ -n "$(find /lib/modules -name '*wireguard*' 2>/dev/null | head -1)" ] || [ -d /sys/module/wireguard ]; } || return 1
+  command -v wg >/dev/null 2>&1 || [ -f /lib/netifd/proto/wireguard.sh ]
+}
+
 _warp_apply_conf_to_uci() {
   local ifc="${1:-warp0}" conf="${2:-$WS_CONF_OUT}"
   [ -s "$conf" ] || { error "Конфиг WARP не найден: ${conf}"; return 1; }
-  local priv pub addr mtu ep ep_host ep_port jc jmin jmax s1 s2 h1 h2 h3 h4 i1 proto="wireguard" peer_sec peer_name
+  local priv pub addr mtu ep ep_host ep_port jc jmin jmax s1 s2 h1 h2 h3 h4 i1 proto="wireguard" peer_sec peer_name old_peer
   priv=$(ws_conf_get "$conf" "PrivateKey")
   addr=$(ws_conf_get "$conf" "Address" | cut -d, -f1 | tr -d ' ')
   mtu=$(ws_conf_get "$conf" "MTU")
@@ -5182,11 +5203,14 @@ _warp_apply_conf_to_uci() {
     *)       ep_host="$ep"; ep_port="" ;;
   esac
   [ -z "$mtu" ] && mtu="1280"
+  case "$ep_port" in
+    ''|*[!0-9]*) ep_port="" ;;
+  esac
   if [ -z "$priv" ] || [ -z "$pub" ] || [ -z "$addr" ] || [ -z "$ep_host" ] || [ -z "$ep_port" ]; then
     error "Не удалось разобрать ${conf}."
     return 1
   fi
-  if ws_has_amneziawg_kmod; then
+  if _warp_awg_ready; then
     proto="amneziawg"
     jc=$(ws_conf_get "$conf" "Jc")
     jmin=$(ws_conf_get "$conf" "Jmin")
@@ -5202,6 +5226,9 @@ _warp_apply_conf_to_uci() {
   peer_sec="${proto}_${ifc}"
   peer_name="${ifc}_peer"
 
+  for old_peer in $(uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]+)=(amneziawg|wireguard)_${ifc}$/\1/p"); do
+    uci -q delete "network.${old_peer}" || true
+  done
   uci -q delete "network.${ifc}" || true
   uci -q delete "network.${peer_name}" || true
   uci set "network.${ifc}=interface"
@@ -5237,31 +5264,39 @@ _warp_apply_conf_to_uci() {
 }
 
 _warp_auto_bootstrap() {
-  local ifc="$1" scan_bin="" proto="wireguard"
+  local ifc="${1:-warp0}" scan_bin="" proto="wireguard" pkg_updated=0
   command -v uci >/dev/null 2>&1 || { error "Требуется OpenWrt (uci)."; return 1; }
 
   # 1. Проверяем/ставим kmod-amneziawg + amneziawg-tools (или fallback на WireGuard)
-  if ! ws_has_amneziawg_kmod; then
+  if ! _warp_awg_ready; then
     info "AmneziaWG не найден — пробую установить kmod-amneziawg и amneziawg-tools..."
     pkg_update >/dev/null 2>&1 || true
+    pkg_updated=1
     pkg_install kmod-amneziawg amneziawg-tools >/dev/null 2>&1 || true
-    if ! ws_has_amneziawg_kmod && [ "${CLI_MODE:-0}" -eq 0 ]; then
+    if ! _warp_awg_ready && [ "${CLI_MODE:-0}" -eq 0 ]; then
       if confirm_yes "kmod-amneziawg не найден в стандартном фиде. Запустить установщик awg-openwrt (иначе использую WireGuard)?"; then
         run_awg_install || true
       fi
     fi
-    if ! ws_has_amneziawg_kmod && ! command -v wg >/dev/null 2>&1; then
+    if ! _warp_awg_ready && ! _warp_wg_ready; then
       warn "Использую стандартный WireGuard (установка kmod-wireguard + wireguard-tools)..."
-      pkg_install kmod-wireguard wireguard-tools >/dev/null 2>&1 || true
+      pkg_install kmod-wireguard wireguard-tools || true
     fi
   fi
-  if ws_has_amneziawg_kmod; then
+  if _warp_awg_ready; then
     proto="amneziawg"
-  elif [ -n "$(find /lib/modules -name '*wireguard*' 2>/dev/null | head -1)" ] || command -v wg >/dev/null 2>&1; then
+  elif _warp_wg_ready; then
     proto="wireguard"
   else
     error "Не удалось установить ни AmneziaWG, ни WireGuard. Попробуйте установить AmneziaWG вручную в меню [17]."
     return 1
+  fi
+
+  # 1.5. Убеждаемся, что установлен curl (нужен для проверки туннеля и warp-watchdog)
+  if ! command -v curl >/dev/null 2>&1; then
+    info "Установка curl для проверки туннеля WARP..."
+    [ "$pkg_updated" -eq 0 ] && { pkg_update >/dev/null 2>&1 || true; pkg_updated=1; }
+    pkg_install curl || true
   fi
 
   # 2. Проверяем/ставим warpscout
@@ -5282,7 +5317,12 @@ _warp_auto_bootstrap() {
       info "Регистрация нового WARP-аккаунта..."
       (cd "$WS_DATA_DIR" && "$scan_bin" register -a "$WS_ACCOUNT_FILE") || { error "Не удалось зарегистрировать WARP-аккаунт."; return 1; }
     fi
-    if [ ! -s "$WS_CONF_OUT" ]; then
+    local need_scan=0
+    [ ! -s "$WS_CONF_OUT" ] && need_scan=1
+    if [ "$need_scan" -eq 0 ] && [ "$proto" = "amneziawg" ] && [ -z "$(ws_conf_get "$WS_CONF_OUT" "Jc")" ]; then
+      need_scan=1
+    fi
+    if [ "$need_scan" -eq 1 ]; then
       info "Поиск рабочего endpoint WARP (${proto})..."
       set -- scan -o "$WS_SCAN_OUT" -a "$WS_ACCOUNT_FILE" -conf "$WS_CONF_OUT" -no-report -best
       if [ "$proto" = "amneziawg" ]; then
@@ -5423,6 +5463,9 @@ menu_warp_ggc_routing() {
         pause
         ;;
       7)
+        if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
+          _warp_auto_bootstrap "$ifc" || { pause; continue; }
+        fi
         _warp_detect_ggc_subnets "$ifc"
         pause
         ;;
