@@ -27,7 +27,7 @@ end
 function wssize_compensate(ctx, desync)
     local dis, track = desync.dis, desync.track
     local tcp = dis.tcp
-    if not tcp or not track or dis.frag or dis.frag_off then
+    if not tcp or not track or not track.lua_state or dis.frag or dis.frag_off then
         return
     end
 

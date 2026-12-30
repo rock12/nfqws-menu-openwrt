@@ -163,7 +163,7 @@ end
 
 function yt_cdn_observe(_, d)
     local tcp, target, track = d.dis.tcp, d.target, d.track
-    if not tcp or not target or target.port ~= 443 or not target.ip or not track then return end
+    if not tcp or not target or target.port ~= 443 or not target.ip or not track or not track.lua_state then return end
     local state = track.lua_state.yt_cdn_observer
     if not state then
         if not d.outgoing or d.l7payload ~= "tls_client_hello" or pending >= 128 then return end

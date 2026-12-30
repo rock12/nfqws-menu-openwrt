@@ -2,14 +2,15 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.71-openwrt
+# Версия: 1.0.72-openwrt
 
-SCRIPT_VERSION="1.0.71-openwrt"
+SCRIPT_VERSION="1.0.72-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
 API_BASE="https://api.github.com/repos/${REPO}"
-SELF_UPDATE_URL="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh"
+OPENWRT_RAW_BASE="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main"
+SELF_UPDATE_URL="${OPENWRT_RAW_BASE}/nfqws-menu.sh"
 
 # Пути OpenWrt
 MENU_DIR="/etc/nfqws-menu"
@@ -506,6 +507,7 @@ github_alt_urls() {
           "https://cdn.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
           "https://gcore.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
           "https://fastly.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
+          "https://testingcf.jsdelivr.net/gh/${user}/${repo}@${branch}/${rel}" \
           "$url"
       else
         printf '%s\n' \
@@ -1333,8 +1335,8 @@ zapret2_apply_balanced_preset() {
   [ -s /opt/zapret2/files/fake/stun.bin ] || \
     download_file "https://raw.githubusercontent.com/Flowseal/zapret-discord-youtube/main/bin/stun.bin" /opt/zapret2/files/fake/stun.bin 2>/dev/null || true
   mkdir -p /opt/zapret2/lua /opt/zapret2/ipset /tmp/nfqws2-yt-observe
-  [ -s /opt/zapret2/lua/tls-watchdog.lua ] || { download_file "${RAW_BASE}/tls-watchdog.lua" /opt/zapret2/lua/tls-watchdog.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/tls-watchdog.lua || true; }
-  [ -s /opt/zapret2/lua/yt-cdn-observe.lua ] || { download_file "${RAW_BASE}/yt-cdn-observe.lua" /opt/zapret2/lua/yt-cdn-observe.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/yt-cdn-observe.lua || true; }
+  [ -s /opt/zapret2/lua/tls-watchdog.lua ] || { download_file "${OPENWRT_RAW_BASE}/tls-watchdog.lua" /opt/zapret2/lua/tls-watchdog.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/tls-watchdog.lua || true; }
+  [ -s /opt/zapret2/lua/yt-cdn-observe.lua ] || { download_file "${OPENWRT_RAW_BASE}/yt-cdn-observe.lua" /opt/zapret2/lua/yt-cdn-observe.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/yt-cdn-observe.lua || true; }
   [ -f /opt/zapret2/ipset/youtube-cdn-ip.list ] || : > /opt/zapret2/ipset/youtube-cdn-ip.list
   chown daemon /opt/zapret2/ipset/youtube-cdn-ip.list /tmp/nfqws2-yt-observe 2>/dev/null || chmod 0666 /opt/zapret2/ipset/youtube-cdn-ip.list 2>/dev/null || true
   chmod 0777 /tmp/nfqws2-yt-observe 2>/dev/null || true
@@ -1515,7 +1517,7 @@ zapret2_sync_flowseal_assets() {
   local f2_lua
   for f2_lua in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua; do
     if [ ! -s "${lua_dir}/${f2_lua}" ]; then
-      download_file "${RAW_BASE}/${f2_lua}" "${lua_dir}/${f2_lua}" && chmod 0644 "${lua_dir}/${f2_lua}" && info "  lua/${f2_lua} (Flowseal 2.0)" || true
+      download_file "${OPENWRT_RAW_BASE}/${f2_lua}" "${lua_dir}/${f2_lua}" && chmod 0644 "${lua_dir}/${f2_lua}" && info "  lua/${f2_lua} (Flowseal 2.0)" || true
     fi
   done
 
@@ -1720,25 +1722,49 @@ _zapret2_apply_flowseal_bat() {
   case "$final_opt" in
     *quic_upgrade*)
       mkdir -p /opt/zapret2/lua
-      [ -s /opt/zapret2/lua/quic-upgrade.lua ] || { download_file "${RAW_BASE}/quic-upgrade.lua" /opt/zapret2/lua/quic-upgrade.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/quic-upgrade.lua || true; }
+      [ -s /opt/zapret2/lua/quic-upgrade.lua ] || { download_file "${OPENWRT_RAW_BASE}/quic-upgrade.lua" /opt/zapret2/lua/quic-upgrade.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/quic-upgrade.lua || true; }
+      if [ ! -s /opt/zapret2/lua/quic-upgrade.lua ]; then
+        [ "$quiet" -eq 0 ] && error "Не удалось скачать quic-upgrade.lua (нужен для стратегии)"
+        return 1
+      fi
       case "$final_opt" in
         *quic-upgrade.lua*) ;;
-        *) [ -s /opt/zapret2/lua/quic-upgrade.lua ] && final_opt="--lua-init=@/opt/zapret2/lua/quic-upgrade.lua ${final_opt}" ;;
+        *) final_opt="--lua-init=@/opt/zapret2/lua/quic-upgrade.lua ${final_opt}" ;;
       esac
       ;;
   esac
   case "$final_opt" in
     *wssize_compensate*|*wssize_first_retry*)
       mkdir -p /opt/zapret2/lua
-      [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { download_file "${RAW_BASE}/wssize-compensate.lua" /opt/zapret2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-compensate.lua || true; }
-      [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
+      [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /opt/zapret2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-compensate.lua || true; }
+      [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
       case "$final_opt" in
-        *wssize-compensate.lua*) ;;
-        *) [ -s /opt/zapret2/lua/wssize-compensate.lua ] && final_opt="--lua-init=@/opt/zapret2/lua/wssize-compensate.lua ${final_opt}" ;;
+        *wssize_compensate*)
+          if [ ! -s /opt/zapret2/lua/wssize-compensate.lua ]; then
+            [ "$quiet" -eq 0 ] && error "Не удалось скачать wssize-compensate.lua"
+            return 1
+          fi
+          case "$final_opt" in
+            *wssize-compensate.lua*) ;;
+            *) final_opt="--lua-init=@/opt/zapret2/lua/wssize-compensate.lua ${final_opt}" ;;
+          esac
+          ;;
       esac
       case "$final_opt" in
-        *wssize-retry.lua*) ;;
-        *) [ -s /opt/zapret2/lua/wssize-retry.lua ] && final_opt="--lua-init=@/opt/zapret2/lua/wssize-retry.lua ${final_opt}" ;;
+        *wssize_first_retry*)
+          if [ ! -s /opt/zapret2/lua/wssize-retry.lua ]; then
+            [ "$quiet" -eq 0 ] && error "Не удалось скачать wssize-retry.lua"
+            return 1
+          fi
+          case "$final_opt" in
+            *wssize-retry.lua*) ;;
+            *) final_opt="--lua-init=@/opt/zapret2/lua/wssize-retry.lua ${final_opt}" ;;
+          esac
+          case "$final_opt" in
+            *--ipcache-hostname*) ;;
+            *) final_opt="--ipcache-hostname ${final_opt}" ;;
+          esac
+          ;;
       esac
       ;;
   esac
@@ -1749,6 +1775,9 @@ _zapret2_apply_flowseal_bat() {
   case "$final_opt" in
     *wssize_compensate*|*wssize_fixer*)
       uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+      ;;
+    *)
+      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
       ;;
   esac
   uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
@@ -3869,6 +3898,7 @@ _yt_apply_custom_profile() {
     if grep -q '# BEGIN nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null && grep -q '# END nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu YT-Fix/,/# END nfqws-menu YT-Fix/d' "$n2_conf"
     fi
+    sed -i -E 's|--ipcache-hostname[[:space:]]*||g; s|--lua-init=@/etc/nfqws2/lua/wssize-(compensate|retry)\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
     _trim_trailing_blank_lines "$n2_conf"
     if [ "$mode" = "circular" ]; then
       mkdir -p /etc/nfqws2/lua /etc/nfqws2/lists
@@ -3987,22 +4017,22 @@ EOF
       applied=1
     elif [ "$mode" = "googlevideo_ws" ]; then
       mkdir -p /etc/nfqws2/lua
-      [ -s /etc/nfqws2/lua/wssize-compensate.lua ] || { download_file "${RAW_BASE}/wssize-compensate.lua" /etc/nfqws2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-compensate.lua || true; }
-      [ -s /etc/nfqws2/lua/wssize-retry.lua ] || { download_file "${RAW_BASE}/wssize-retry.lua" /etc/nfqws2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-retry.lua || true; }
+      [ -s /etc/nfqws2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /etc/nfqws2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-compensate.lua || true; }
+      [ -s /etc/nfqws2/lua/wssize-retry.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-retry.lua" /etc/nfqws2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-retry.lua || true; }
+      local n2_ws_desync=""
+      [ -s /etc/nfqws2/lua/wssize-retry.lua ] && n2_ws_desync="${n2_ws_desync}--in-range=-s1 --lua-desync=wssize_first_retry "
+      [ -s /etc/nfqws2/lua/wssize-compensate.lua ] && n2_ws_desync="${n2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
-      cat >> "$n2_conf" <<'EOF'
+      cat >> "$n2_conf" <<EOF
 # BEGIN nfqws-menu YT-Fix
 # YT-Fix: googlevideo_ws
-NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --name=GooglevideoWS
 --filter-tcp=443
---hostlist-domains=googlevideo.com
+--hostlist-domains=googlevideo.com,gvt1.com
 --payload=all
---in-range=-s1
---lua-desync=wssize_first_retry
---lua-desync=wssize_compensate
---in-range=x
+${n2_ws_desync}--in-range=x --out-range=a
 --lua-desync=wssize:wsize=1:scale=1
 --payload=tls_client_hello
 --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"
@@ -4012,7 +4042,7 @@ EOF
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/wssize-compensate.lua |' "$n2_conf" 2>/dev/null || true
       fi
       if [ -s /etc/nfqws2/lua/wssize-retry.lua ] && ! grep -q 'wssize-retry.lua' "$n2_conf" 2>/dev/null; then
-        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/wssize-retry.lua |' "$n2_conf" 2>/dev/null || true
+        sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--ipcache-hostname --lua-init=@/etc/nfqws2/lua/wssize-retry.lua |' "$n2_conf" 2>/dev/null || true
       fi
       service_restart /etc/init.d/nfqws2-keenetic
       applied=1
@@ -4040,6 +4070,10 @@ EOF
           base_opt=$(_z2_strip_yt_watchdog_opt "$base_opt")
         fi
         uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" 2>/dev/null || true
+        case "$base_opt" in
+          *wssize_fixer*|*wssize_compensate*) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true ;;
+          *) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true ;;
+        esac
         uci commit zapret2 2>/dev/null || true
         rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
         [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
@@ -4059,8 +4093,10 @@ EOF
         printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' > /opt/zapret2/ipset/zapret-hosts-google.txt
       fi
       if [ "$mode" = "circular" ]; then
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
         block="--new --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "circular_lite" ]; then
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
         local z2_blob="fake_default_tls" z2_blob_def=""
         mkdir -p /opt/zapret2/files/fake
         if [ ! -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
@@ -4077,15 +4113,22 @@ EOF
         uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "googlevideo_ws" ]; then
-        local z2_ws_init=""
+        local z2_ws_init="" z2_ws_desync=""
         mkdir -p /opt/zapret2/lua
-        [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { download_file "${RAW_BASE}/wssize-compensate.lua" /opt/zapret2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-compensate.lua || true; }
-        [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
-        [ -s /opt/zapret2/lua/wssize-compensate.lua ] && z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-compensate.lua "
-        [ -s /opt/zapret2/lua/wssize-retry.lua ] && z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-retry.lua "
+        [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /opt/zapret2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-compensate.lua || true; }
+        [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
+        if [ -s /opt/zapret2/lua/wssize-retry.lua ]; then
+          z2_ws_init="${z2_ws_init}--ipcache-hostname --lua-init=@/opt/zapret2/lua/wssize-retry.lua "
+          z2_ws_desync="${z2_ws_desync}--in-range=-s1 --lua-desync=wssize_first_retry "
+        fi
+        if [ -s /opt/zapret2/lua/wssize-compensate.lua ]; then
+          z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-compensate.lua "
+          z2_ws_desync="${z2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
+        fi
         uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
-        block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
+        block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all ${z2_ws_desync}--in-range=x --out-range=a --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       else
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
       local blobs rest_opt new_opt flat_opt
@@ -4144,7 +4187,7 @@ EOF
 
 _yt_toggle_cdn_observer() {
   local n2_conf="/etc/nfqws2/nfqws2.conf" applied=0
-  local obs_url="${RAW_BASE}/yt-cdn-observe.lua"
+  local obs_url="${OPENWRT_RAW_BASE}/yt-cdn-observe.lua"
   local tmp_lua="${MENU_TMPDIR}/yt-cdn-observe.lua"
 
   # Определяем, включён ли уже наблюдатель
@@ -4262,7 +4305,7 @@ EOF
 
 _yt_toggle_tls_watchdog() {
   local n2_conf="/etc/nfqws2/nfqws2.conf" applied=0 wd_ms=750
-  local wd_url="${RAW_BASE}/tls-watchdog.lua"
+  local wd_url="${OPENWRT_RAW_BASE}/tls-watchdog.lua"
   local tmp_lua="${MENU_TMPDIR}/tls-watchdog.lua"
   local is_on=0
   if grep -q '# BEGIN nfqws-menu YT-Watchdog' "$n2_conf" 2>/dev/null || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
@@ -5999,6 +6042,7 @@ menu_github_mirrors() {
         pause
         ;;
       5)
+        command -v curl >/dev/null 2>&1 || { error "Требуется curl."; pause; continue; }
         info "Проверка доступности GitHub и зеркал..."
         local tu code
         for tu in \
