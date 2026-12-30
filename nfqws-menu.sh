@@ -4719,7 +4719,7 @@ _warp_valid_cidr() {
     */*)
       ip="${cidr%/*}"
       pfx="${cidr#*/}"
-      [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 32 ] 2>/dev/null || return 1
+      [ "$pfx" -ge 1 ] 2>/dev/null && [ "$pfx" -le 32 ] 2>/dev/null || return 1
       ;;
     *)
       ip="$cidr"
@@ -4739,7 +4739,7 @@ _warp_apply_ggc_routes() {
   local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list=""
   command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
   if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
-    error "Интерфейс '${ifc}' не найден в /etc/config/network. Сначала настройте WARP в меню [8 → 5]."
+    error "Интерфейс '${ifc}' не найден в /etc/config/network. Сначала настройте WARP в меню [14 → 5]."
     return 1
   fi
   subnets=$(printf '%s' "$subnets" | tr ',' ' ')
@@ -4851,7 +4851,7 @@ _warp_install_watchdog() {
   elif [ -x /usr/bin/rrws ]; then
     scan_bin="/usr/bin/rrws"
   else
-    error "Не найден сканер warpscout (/usr/bin/warpscout). Сначала установите его в меню [8 → 1]."
+    error "Не найден сканер warpscout (/usr/bin/warpscout). Сначала установите его в меню [14 → 1]."
     return 1
   fi
 
@@ -4859,6 +4859,10 @@ _warp_install_watchdog() {
 #!/bin/sh
 # Автомониторинг и замена endpoint для WARP (${ifc}/${peer})
 PATH="/usr/sbin:/usr/bin:/sbin:/bin"
+
+IFACE="${ifc}"
+PEER="${peer}"
+SCAN_BIN="${scan_bin}"
 
 LOCK="/var/run/warp-watchdog.lock"
 TMP_ROUTE_IP=""
@@ -4874,10 +4878,6 @@ if [ -f "\$LOCK" ]; then
 fi
 echo \$\$ > "\$LOCK"
 trap 'cleanup' EXIT INT TERM HUP
-
-IFACE="${ifc}"
-PEER="${peer}"
-SCAN_BIN="${scan_bin}"
 
 check_warp() {
   local test_ip="1.0.0.1" rc=1
@@ -5009,11 +5009,11 @@ _warp_collect_raw_ggc_cidrs() {
     [ -s "$f" ] && raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$f" 2>/dev/null || true)"
   done
   if [ -s /tmp/nfqws2-yt-observe/events.log ]; then
-    raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /tmp/nfqws2-yt-observe/events.log 2>/dev/null | head -n 40 || true)"
+    raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /tmp/nfqws2-yt-observe/events.log 2>/dev/null | tail -n 100 || true)"
   fi
   if command -v nslookup >/dev/null 2>&1; then
     for f in redirector.googlevideo.com rr1---sn-4g5e6nze.googlevideo.com rr2---sn-4g5e6nze.googlevideo.com rr3---sn-aj5go5-5p.googlevideo.com; do
-      raw_ips="${raw_ips} $(nslookup "$f" 2>/dev/null | awk '/^Address/{print $NF}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+      raw_ips="${raw_ips} $(nslookup "$f" 2>/dev/null | awk '/^Name:/{ok=1; next} ok && /^Address/{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print $i}' || true)"
     done
   fi
   for ip in $raw_ips; do
@@ -5041,15 +5041,15 @@ _warp_is_known_google_foreign_cidr() {
 _warp_geoip_lookup() {
   local ip="$1" need_isp="${2:-0}" out="" cc="" isp=""
   REPLY_GEO=""
-  if command -v curl >/dev/null 2>&1; then
+  if [ "${_WARP_GEO_PROV:-auto}" != "offline" ] && command -v curl >/dev/null 2>&1; then
     case "${_WARP_GEO_PROV:-auto}" in
       auto|ipapi)
         if [ "$need_isp" -eq 1 ]; then
-          out=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${ip}?fields=countryCode,isp" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)
+          out=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${ip}?fields=countryCode,isp" 2>/dev/null | tr -d '\r' | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)
         else
           out=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${ip}?fields=countryCode" 2>/dev/null | tr -d ' \t\r\n' || true)
         fi
-        if [ -n "$out" ]; then
+        if printf '%s' "$out" | grep -qE '^[A-Z]{2}([[:space:]]|$)'; then
           _WARP_GEO_PROV="ipapi"
           REPLY_GEO="$out"
           return 0
@@ -5057,7 +5057,7 @@ _warp_geoip_lookup() {
         ;;
     esac
     case "${_WARP_GEO_PROV:-auto}" in
-      auto|ipinfo)
+      auto|ipapi|ipinfo)
         cc=$(curl -4 -fsS --max-time 2 "https://ipinfo.io/${ip}/country" 2>/dev/null | tr -d ' \t\r\n' || true)
         if printf '%s' "$cc" | grep -qE '^[A-Z]{2}$'; then
           _WARP_GEO_PROV="ipinfo"
@@ -5072,7 +5072,7 @@ _warp_geoip_lookup() {
         ;;
     esac
     case "${_WARP_GEO_PROV:-auto}" in
-      auto|countryis)
+      auto|ipapi|ipinfo|countryis)
         cc=$(curl -4 -fsS --max-time 2 "https://api.country.is/${ip}" 2>/dev/null | sed -n 's/.*"country"[[:space:]]*:[[:space:]]*"\([A-Z][A-Z]\)".*/\1/p' | head -n 1 || true)
         if [ -n "$cc" ]; then
           _WARP_GEO_PROV="countryis"
@@ -5142,6 +5142,9 @@ _warp_detect_ggc_subnets() {
       *) [ -n "$geo" ] && auto_foreign="${auto_foreign:+${auto_foreign} }${c}" ;;
     esac
   done
+  if [ "${_WARP_GEO_PROV:-}" = "offline" ]; then
+    warn "GeoIP-сервисы недоступны/заблокированы — использован офлайн-фильтр известных зарубежных подсетей Google."
+  fi
   echo
   if [ -n "$auto_foreign" ]; then
     printf "  Автоопределены зарубежные: %s\n" "${CYAN}${auto_foreign}${NC}"
@@ -5155,7 +5158,7 @@ _warp_detect_ggc_subnets() {
   if [ "$CHOICE" = "all" ] && [ -n "$auto_foreign" ]; then
     add_list="$auto_foreign"
   else
-    for tok in $CHOICE; do
+    for tok in $(printf '%s' "$CHOICE" | tr ',' ' '); do
       picked=$(printf '%s' "$map" | awk -F'|' -v n="$tok" '$1 == n {print $2; exit}')
       [ -n "$picked" ] && add_list="${add_list:+${add_list} }${picked}"
     done
