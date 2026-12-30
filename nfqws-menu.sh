@@ -4994,10 +4994,12 @@ _warp_remove_watchdog() {
 }
 
 _warp_manual_switch_ep() {
-  local ifc="$1" peer="$2" sbin="" best new_ip new_port
+  local ifc="$1" peer="$2" sbin="" best new_ip new_port old_ip old_port
   [ -x /usr/bin/warpscout ] && sbin="/usr/bin/warpscout"
   [ -z "$sbin" ] && [ -x /usr/bin/rrws ] && sbin="/usr/bin/rrws"
   [ -n "$sbin" ] && [ -n "$peer" ] || return 1
+  old_ip=$(uci -q get "network.${peer}.endpoint_host" || true)
+  old_port=$(uci -q get "network.${peer}.endpoint_port" || true)
   info "Сканирование лучшего endpoint..."
   best=$(_warp_scan_best_ep "$sbin" "$ifc")
   if [ -n "$best" ]; then
@@ -5006,12 +5008,24 @@ _warp_manual_switch_ep() {
     uci set "network.${peer}.endpoint_port=${new_port}"
     uci commit network
     ifdown "$ifc" >/dev/null 2>&1 || true
-    /etc/init.d/network reload >/dev/null 2>&1 || true
+    ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
     ifup "$ifc" >/dev/null 2>&1 || true
-    info "Endpoint обновлён на ${new_ip}:${new_port}."
     sleep 2
-    _warp_check_tunnel_health "$ifc"
-    return $?
+    if _warp_check_tunnel_health "$ifc"; then
+      info "Endpoint обновлён на ${new_ip}:${new_port} и проверен."
+      return 0
+    else
+      warn "Новый endpoint ${new_ip}:${new_port} не отвечает — откат к прежнему (${old_ip}:${old_port})."
+      if [ -n "$old_ip" ] && [ -n "$old_port" ]; then
+        uci set "network.${peer}.endpoint_host=${old_ip}"
+        uci set "network.${peer}.endpoint_port=${old_port}"
+        uci commit network
+        ifdown "$ifc" >/dev/null 2>&1 || true
+        ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
+        ifup "$ifc" >/dev/null 2>&1 || true
+      fi
+      return 1
+    fi
   else
     warn "Рабочий endpoint не найден."
     return 1
