@@ -5179,13 +5179,15 @@ _warp_detect_ggc_subnets() {
 }
 
 _warp_awg_ready() {
-  [ -n "$(find /lib/modules -name '*amneziawg*' 2>/dev/null | head -1)" ] || return 1
-  command -v awg >/dev/null 2>&1 || [ -f /lib/netifd/proto/amneziawg.sh ]
+  [ -n "$(find /lib/modules -name '*amneziawg*' 2>/dev/null | head -1)" ] || [ -d /sys/module/amneziawg ] || return 1
+  [ -f /lib/netifd/proto/amneziawg.sh ] || return 1
+  command -v awg >/dev/null 2>&1
 }
 
 _warp_wg_ready() {
   { [ -n "$(find /lib/modules -name '*wireguard*' 2>/dev/null | head -1)" ] || [ -d /sys/module/wireguard ]; } || return 1
-  command -v wg >/dev/null 2>&1 || [ -f /lib/netifd/proto/wireguard.sh ]
+  [ -f /lib/netifd/proto/wireguard.sh ] || return 1
+  command -v wg >/dev/null 2>&1
 }
 
 _warp_apply_conf_to_uci() {
@@ -5259,14 +5261,14 @@ _warp_apply_conf_to_uci() {
   _warp_ensure_fw_zone "$ifc"
   command -v modprobe >/dev/null 2>&1 && modprobe "$proto" >/dev/null 2>&1 || true
   ifdown "$ifc" >/dev/null 2>&1 || true
-  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "$ifc" >/dev/null 2>&1 || true
-  sleep 1
-  if ! _warp_iface_is_up "$ifc"; then
-    /etc/init.d/network restart >/dev/null 2>&1 || true
-    sleep 2
-    ifup "$ifc" >/dev/null 2>&1 || true
-  fi
+  local w=0
+  while [ "$w" -lt 4 ]; do
+    _warp_iface_is_up "$ifc" && break
+    sleep 1
+    w=$((w + 1))
+  done
   info "Интерфейс '${ifc}' (${proto}, endpoint: ${ep_host}:${ep_port}, route_allowed_ips=0) настроен."
 }
 
@@ -5300,8 +5302,8 @@ _warp_auto_bootstrap() {
   fi
   if [ "$installed_proto_pkg" -eq 1 ]; then
     command -v modprobe >/dev/null 2>&1 && modprobe "$proto" >/dev/null 2>&1 || true
-    /etc/init.d/network restart >/dev/null 2>&1 || true
-    sleep 2
+    ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
+    sleep 1
   fi
 
   # 1.5. Убеждаемся, что установлен curl (нужен для проверки туннеля и warp-watchdog)
@@ -5366,23 +5368,22 @@ _warp_auto_bootstrap() {
   else
     # Интерфейс уже есть в UCI — убеждаемся, что он поднят и отвечает
     if ! _warp_iface_is_up "$ifc"; then
-      local cur_proto
+      local cur_proto w=0
       cur_proto=$(uci -q get "network.${ifc}.proto")
       info "Интерфейс '${ifc}' (${cur_proto:-?}) сейчас DOWN — пробую поднять..."
       command -v modprobe >/dev/null 2>&1 && [ -n "$cur_proto" ] && modprobe "$cur_proto" >/dev/null 2>&1 || true
       _warp_ensure_fw_zone "$ifc"
-      /etc/init.d/network reload >/dev/null 2>&1 || true
+      ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
       ifup "$ifc" >/dev/null 2>&1 || true
-      sleep 2
-      if ! _warp_iface_is_up "$ifc"; then
-        /etc/init.d/network restart >/dev/null 2>&1 || true
-        sleep 2
-        ifup "$ifc" >/dev/null 2>&1 || true
+      while [ "$w" -lt 6 ]; do
+        _warp_iface_is_up "$ifc" && break
         sleep 1
-      fi
+        w=$((w + 1))
+      done
       if ! _warp_iface_is_up "$ifc"; then
         warn "Не удалось поднять '${ifc}'. Диагностика ifstatus ${ifc}:"
         ifstatus "$ifc" 2>/dev/null | grep -E '"errors"|"code"|"up"|"pending"' | head -n 6 | sed 's/^/  /' || true
+        logread -e "$ifc" -e netifd -e wireguard -e amneziawg 2>/dev/null | tail -n 5 | sed 's/^/  /' || true
         return 1
       fi
     fi
