@@ -5009,8 +5009,12 @@ _warp_manual_switch_ep() {
     /etc/init.d/network reload >/dev/null 2>&1 || true
     ifup "$ifc" >/dev/null 2>&1 || true
     info "Endpoint обновлён на ${new_ip}:${new_port}."
+    sleep 2
+    _warp_check_tunnel_health "$ifc"
+    return $?
   else
     warn "Рабочий endpoint не найден."
+    return 1
   fi
 }
 
@@ -5362,7 +5366,8 @@ _warp_auto_bootstrap() {
       if _warp_check_tunnel_health "$ifc"; then
         info "Туннель '${ifc}' проверен и работает!"
       else
-        warn "Туннель '${ifc}' пока не отвечает — Watchdog подхватит и переключит endpoint автоматически."
+        error "Туннель '${ifc}' (${proto}) не отвечает (провайдер может блокировать ${proto} без обфускации). Маршруты GGC через WARP НЕ включены, чтобы не сломать YouTube!"
+        return 1
       fi
     fi
   else
@@ -5388,10 +5393,16 @@ _warp_auto_bootstrap() {
       fi
     fi
     if ! _warp_check_tunnel_health "$ifc"; then
-      local cur_peer
+      local cur_peer cur_p
       cur_peer=$(_warp_find_peer_section "$ifc")
-      warn "Туннель '${ifc}' поднят, но endpoint не отвечает — подбираю рабочий endpoint..."
-      [ -n "$cur_peer" ] && _warp_manual_switch_ep "$ifc" "$cur_peer"
+      cur_p=$(uci -q get "network.${ifc}.proto")
+      warn "Туннель '${ifc}' (${cur_p:-?}) поднят, но endpoint не отвечает — подбираю рабочий endpoint..."
+      if [ -n "$cur_peer" ] && _warp_manual_switch_ep "$ifc" "$cur_peer"; then
+        info "Туннель '${ifc}' проверен и работает!"
+      else
+        error "Рабочий WARP endpoint не найден (возможна блокировка ${cur_p:-WireGuard} без kmod-amneziawg). Маршруты GGC и Watchdog НЕ включены, чтобы не сломать YouTube!"
+        return 1
+      fi
     fi
   fi
   return 0
