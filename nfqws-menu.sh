@@ -4651,6 +4651,51 @@ _warp_ggc_routes_count() {
   echo "${cnt:-0}"
 }
 
+_warp_current_subnets() {
+  local sec tgt res=""
+  command -v uci >/dev/null 2>&1 || return 0
+  for sec in $(uci show network 2>/dev/null | sed -n 's/^network\.\(warp_r[0-9]*\)=route$/\1/p'); do
+    tgt=$(uci -q get "network.${sec}.target" 2>/dev/null || true)
+    [ -n "$tgt" ] && res="${res:+${res} }${tgt}"
+  done
+  echo "$res"
+}
+
+_warp_merge_subnets() {
+  local raw="$1" item out=""
+  raw=$(printf '%s' "$raw" | tr ',' ' ')
+  for item in $raw; do
+    case " $out " in
+      *" $item "*) ;;
+      *) out="${out:+${out} }${item}" ;;
+    esac
+  done
+  echo "$out"
+}
+
+_warp_prompt_subnets() {
+  local base_list="${1:-$WARP_GGC_DEFAULT_SUBNETS}" inp=""
+  echo
+  printf "  Базовые подсети GGC: %s\n" "${CYAN}${base_list}${NC}"
+  printf "  %s\n" "${DIM}Enter — оставить эти | введите свои через пробел | '+ 142.250.0.0/15' — добавить к базовым${NC}"
+  read_menu "Подсети для WARP [Enter = базовые]: " || return 1
+  inp=$(printf '%s' "${CHOICE:-}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+  if [ -z "$inp" ]; then
+    REPLY_SUBNETS="$base_list"
+  else
+    case "$inp" in
+      +*)
+        inp=$(printf '%s' "${inp#+}" | sed 's/^[[:space:]]*//')
+        REPLY_SUBNETS=$(_warp_merge_subnets "${base_list} ${inp}")
+        ;;
+      *)
+        REPLY_SUBNETS=$(_warp_merge_subnets "$inp")
+        ;;
+    esac
+  fi
+  return 0
+}
+
 _warp_watchdog_enabled() {
   [ -x "$WARP_WATCHDOG_BIN" ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null
 }
@@ -4958,11 +5003,84 @@ _warp_manual_switch_ep() {
   fi
 }
 
+_warp_detect_ggc_subnets() {
+  local ifc="$1" raw_ips="" ip pfx cidrs="" c cur_subs f
+  info "Сбор IP-адресов GGC из логов наблюдателя и DNS..."
+  for f in /opt/zapret2/ipset/youtube-cdn-ip.list /etc/nfqws2/lists/youtube-cdn-ip.list; do
+    [ -s "$f" ] && raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' "$f" 2>/dev/null || true)"
+  done
+  if [ -s /tmp/nfqws2-yt-observe/events.log ]; then
+    raw_ips="${raw_ips} $(grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' /tmp/nfqws2-yt-observe/events.log 2>/dev/null | head -n 40 || true)"
+  fi
+  if command -v nslookup >/dev/null 2>&1; then
+    for f in redirector.googlevideo.com rr1---sn-4g5e6nze.googlevideo.com rr2---sn-4g5e6nze.googlevideo.com; do
+      raw_ips="${raw_ips} $(nslookup "$f" 2>/dev/null | awk '/^Address/{print $NF}' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' || true)"
+    done
+  fi
+  for ip in $raw_ips; do
+    _warp_valid_cidr "${ip}/32" || continue
+    case "$ip" in
+      127.*|10.*|192.168.*|172.16.*|0.*) continue ;;
+    esac
+    pfx="${ip%.*.*}.0.0/16"
+    case " $cidrs " in
+      *" $pfx "*) ;;
+      *) cidrs="${cidrs:+${cidrs} }${pfx}" ;;
+    esac
+  done
+  if [ -z "$cidrs" ]; then
+    warn "Подсети GGC не найдены (включите [6 → 12] Автонаблюдатель CDN или проверьте DNS)."
+    return 0
+  fi
+  cur_subs=$(_warp_current_subnets)
+  echo
+  printf '%s\n' "${BOLD}Найденные /16 подсети GGC:${NC}"
+  local i=0 geo="" map="" auto_foreign=""
+  for c in $cidrs; do
+    i=$((i + 1))
+    geo=""
+    if command -v curl >/dev/null 2>&1; then
+      geo=$(curl -4 -fsS --max-time 2 "http://ip-api.com/line/${c%.*.*}.1.1?fields=countryCode,isp" 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]*$//' || true)
+    fi
+    local mark=""
+    case " $cur_subs " in
+      *" $c "*) mark=" ${GREEN}[уже в WARP]${NC}" ;;
+    esac
+    printf "  %2d) %-16s %s%s\n" "$i" "$c" "${geo:+${DIM}[$geo]${NC}}" "$mark"
+    map="${map}${i}|${c}
+"
+    case "$geo" in
+      RU\ *|RU) ;;
+      *) [ -n "$geo" ] && auto_foreign="${auto_foreign:+${auto_foreign} }${c}" ;;
+    esac
+  done
+  echo
+  if [ -n "$auto_foreign" ]; then
+    printf "  Автоопределены зарубежные: %s\n" "${CYAN}${auto_foreign}${NC}"
+    echo "  Введите номера через пробел, 'all' (все зарубежные) или Enter для отмены:"
+  else
+    echo "  Введите номера через пробел для добавления в WARP (Enter — отмена):"
+  fi
+  read_menu "Выбор: " || return 0
+  [ -z "$CHOICE" ] && return 0
+  local add_list="" tok picked
+  if [ "$CHOICE" = "all" ] && [ -n "$auto_foreign" ]; then
+    add_list="$auto_foreign"
+  else
+    for tok in $CHOICE; do
+      picked=$(printf '%s' "$map" | awk -F'|' -v n="$tok" '$1 == n {print $2; exit}')
+      [ -n "$picked" ] && add_list="${add_list:+${add_list} }${picked}"
+    done
+  fi
+  [ -z "$add_list" ] && { warn "Ничего не выбрано."; return 0; }
+  _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${add_list}")"
+}
+
 menu_warp_ggc_routing() {
   local ifc
   ifc=$(_warp_find_iface)
   while :; do
-    local peer="" ep="—" rai="—" r_cnt=0 wd_st="${DIM}выключен${NC}" if_st="${RED}не найден${NC}" scan_st="${RED}нет${NC}"
+    local peer="" ep="—" rai="—" r_cnt=0 cur_subs="" wd_st="${DIM}выключен${NC}" if_st="${RED}не найден${NC}" scan_st="${RED}нет${NC}"
     if [ -n "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
       if _warp_iface_is_up "$ifc"; then
         if_st="${GREEN}${ifc} (UP)${NC}"
@@ -4976,6 +5094,7 @@ menu_warp_ggc_routing() {
       fi
     fi
     r_cnt=$(_warp_ggc_routes_count)
+    cur_subs=$(_warp_current_subnets)
     _warp_watchdog_enabled && wd_st="${GREEN}включён (cron каждые 5 мин)${NC}"
     [ -x /usr/bin/warpscout ] && scan_st="${GREEN}/usr/bin/warpscout${NC}"
     [ -x /usr/bin/rrws ] && [ "$scan_st" = "${RED}нет${NC}" ] && scan_st="${GREEN}/usr/bin/rrws${NC}"
@@ -4983,30 +5102,40 @@ menu_warp_ggc_routing() {
     echo
     printf '%s\n' "${BOLD}── Зарубежные GGC-кэши через WARP + Watchdog ──${NC}"
     printf "  Интерфейс WARP:      %s  ${DIM}(endpoint: %s, route_allowed_ips=%s)${NC}\n" "$if_st" "$ep" "$rai"
-    printf "  Маршруты GGC → WARP: %s\n" "$( [ "$r_cnt" -gt 0 ] && printf '%s' "${GREEN}включены (${r_cnt} подсетей)${NC}" || printf '%s' "${DIM}выключены${NC}" )"
+    printf "  Маршруты GGC → WARP: %s\n" "$( [ "$r_cnt" -gt 0 ] && printf '%s' "${GREEN}включены (${r_cnt} шт.: ${cur_subs})${NC}" || printf '%s' "${DIM}выключены${NC}" )"
     printf "  WARP Watchdog:       %s\n" "$wd_st"
     printf "  Сканер endpoint:     %s\n\n" "$scan_st"
-    echo "  1) Включить всё сразу: маршруты GGC (74.125/173.194/172.217) + Watchdog (5 мин)"
-    echo "  2) Включить / выключить маршруты GGC через WARP (и задать подсети)"
+    echo "  1) Включить всё сразу: маршруты GGC (свои или базовые) + Watchdog (5 мин)"
+    echo "  2) Настроить / добавить / удалить маршруты GGC через WARP"
     echo "  3) Включить / выключить WARP Watchdog (cron 5 мин)"
     echo "  4) Проверить WARP сейчас (curl --interface ${ifc}) / принудительно сменить endpoint"
     echo "  5) Показать лог warp-watchdog (logread)"
     echo "  6) Полный откат (удалить маршруты GGC и отключить Watchdog)"
+    echo "  7) Найти подсети GGC (из лога наблюдателя / DNS) и добавить в WARP"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1)
-        _warp_apply_ggc_routes "$ifc" "$WARP_GGC_DEFAULT_SUBNETS" && _warp_install_watchdog "$ifc"
+        if _warp_prompt_subnets "${cur_subs:-$WARP_GGC_DEFAULT_SUBNETS}"; then
+          _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" && _warp_install_watchdog "$ifc"
+        fi
         pause
         ;;
       2)
         if [ "$r_cnt" -gt 0 ]; then
-          if confirm_yes "Маршруты GGC уже включены (${r_cnt} шт.). Удалить их?"; then
-            _warp_remove_ggc_routes
-          fi
+          echo "  Текущие подсети: ${cur_subs}"
+          echo "  1) Задать/заменить подсети   2) Добавить подсети к текущим   3) Удалить все маршруты"
+          read_menu "Выбор [1-3]: " || continue
+          case "$CHOICE" in
+            1) _warp_prompt_subnets "$cur_subs" && _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" ;;
+            2)
+              read_menu "Какие подсети добавить (через пробел): " || continue
+              [ -n "$CHOICE" ] && _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${CHOICE}")"
+              ;;
+            3) _warp_remove_ggc_routes ;;
+          esac
         else
-          read_menu "Подсети для WARP [Enter = ${WARP_GGC_DEFAULT_SUBNETS}]: " || continue
-          _warp_apply_ggc_routes "$ifc" "${CHOICE:-$WARP_GGC_DEFAULT_SUBNETS}"
+          _warp_prompt_subnets "$WARP_GGC_DEFAULT_SUBNETS" && _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS"
         fi
         pause
         ;;
@@ -5044,6 +5173,10 @@ menu_warp_ggc_routing() {
       6)
         _warp_remove_ggc_routes
         _warp_remove_watchdog
+        pause
+        ;;
+      7)
+        _warp_detect_ggc_subnets "$ifc"
         pause
         ;;
       0|00|"") return 0 ;;
