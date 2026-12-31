@@ -4778,7 +4778,7 @@ _warp_apply_ggc_routes() {
   uci commit network
   _warp_ensure_fw_zone "$ifc"
   [ "$rai_changed" -eq 1 ] && { ifdown "$ifc" >/dev/null 2>&1 || true; }
-  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "$ifc" >/dev/null 2>&1 || true
   info "Маршруты зарубежных GGC (${i} шт.) через '${ifc}' применены: ${valid_list}"
 }
@@ -4791,7 +4791,7 @@ _warp_remove_ggc_routes() {
   done
   if [ "$removed" -gt 0 ]; then
     uci commit network
-    /etc/init.d/network reload >/dev/null 2>&1 || true
+    ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
     info "Удалено маршрутов WARP GGC: ${removed} шт."
   else
     info "Маршруты WARP GGC не найдены."
@@ -4953,7 +4953,7 @@ CUR_PORT=\$(uci -q get "network.\${PEER}.endpoint_port")
 if [ "\$NEW_IP" = "\$CUR_IP" ] && [ "\$NEW_PORT" = "\$CUR_PORT" ]; then
   logger -t warp-watchdog "Best endpoint unchanged (\$BEST), restarting \$IFACE"
   ifdown "\$IFACE" >/dev/null 2>&1 || true
-  /etc/init.d/network reload >/dev/null 2>&1 || true
+  ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "\$IFACE" >/dev/null 2>&1 || true
   exit 0
 fi
@@ -4962,7 +4962,7 @@ uci set "network.\${PEER}.endpoint_host=\$NEW_IP"
 uci set "network.\${PEER}.endpoint_port=\$NEW_PORT"
 uci commit network
 ifdown "\$IFACE" >/dev/null 2>&1 || true
-/etc/init.d/network reload >/dev/null 2>&1 || true
+ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
 ifup "\$IFACE" >/dev/null 2>&1 || true
 logger -t warp-watchdog "Switched WARP endpoint from \${CUR_IP}:\${CUR_PORT} to \${NEW_IP}:\${NEW_PORT}"
 EOF
@@ -4994,7 +4994,7 @@ _warp_remove_watchdog() {
 }
 
 _warp_manual_switch_ep() {
-  local ifc="$1" peer="$2" sbin="" best new_ip new_port old_ip old_port
+  local ifc="$1" peer="$2" sbin="" best new_ip new_port old_ip old_port w=0
   [ -x /usr/bin/warpscout ] && sbin="/usr/bin/warpscout"
   [ -z "$sbin" ] && [ -x /usr/bin/rrws ] && sbin="/usr/bin/rrws"
   [ -n "$sbin" ] && [ -n "$peer" ] || return 1
@@ -5010,19 +5010,32 @@ _warp_manual_switch_ep() {
     ifdown "$ifc" >/dev/null 2>&1 || true
     ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
     ifup "$ifc" >/dev/null 2>&1 || true
-    sleep 2
+    while [ "$w" -lt 6 ]; do
+      _warp_iface_is_up "$ifc" && break
+      sleep 1
+      w=$((w + 1))
+    done
+    sleep 1
     if _warp_check_tunnel_health "$ifc"; then
       info "Endpoint обновлён на ${new_ip}:${new_port} и проверен."
       return 0
     else
-      warn "Новый endpoint ${new_ip}:${new_port} не отвечает — откат к прежнему (${old_ip}:${old_port})."
-      if [ -n "$old_ip" ] && [ -n "$old_port" ]; then
+      if [ -n "$old_ip" ] && [ -n "$old_port" ] && { [ "$new_ip" != "$old_ip" ] || [ "$new_port" != "$old_port" ]; }; then
+        warn "Новый endpoint ${new_ip}:${new_port} не отвечает — откат к прежнему (${old_ip}:${old_port})."
         uci set "network.${peer}.endpoint_host=${old_ip}"
         uci set "network.${peer}.endpoint_port=${old_port}"
         uci commit network
         ifdown "$ifc" >/dev/null 2>&1 || true
         ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
         ifup "$ifc" >/dev/null 2>&1 || true
+        w=0
+        while [ "$w" -lt 6 ]; do
+          _warp_iface_is_up "$ifc" && break
+          sleep 1
+          w=$((w + 1))
+        done
+      else
+        warn "Endpoint ${new_ip}:${new_port} не отвечает."
       fi
       return 1
     fi
@@ -5282,7 +5295,7 @@ _warp_apply_conf_to_uci() {
   ubus call network reload >/dev/null 2>&1 || /etc/init.d/network reload >/dev/null 2>&1 || true
   ifup "$ifc" >/dev/null 2>&1 || true
   local w=0
-  while [ "$w" -lt 4 ]; do
+  while [ "$w" -lt 6 ]; do
     _warp_iface_is_up "$ifc" && break
     sleep 1
     w=$((w + 1))
@@ -5371,6 +5384,14 @@ _warp_auto_bootstrap() {
       (cd "$WS_DATA_DIR" && "$scan_bin" "$@") || { error "Не удалось подобрать рабочий endpoint WARP."; return 1; }
     fi
     _warp_apply_conf_to_uci "$ifc" "$WS_CONF_OUT" || return 1
+    if ! _warp_iface_is_up "$ifc"; then
+      warn "Не удалось поднять '${ifc}' (${proto}). Диагностика ifstatus ${ifc}:"
+      ifstatus "$ifc" 2>/dev/null | grep -E '"errors"|"code"|"up"|"pending"' | head -n 6 | sed 's/^/  /' || true
+      ifstatus "$ifc" 2>/dev/null | grep -q 'INVALID_PROTO' && warn "netifd ещё не подхватил протокол '${proto}' — выполните: /etc/init.d/network restart"
+      logread -e "$ifc" -e netifd -e wireguard -e amneziawg 2>/dev/null | tail -n 5 | sed 's/^/  /' || true
+      error "Интерфейс '${ifc}' не поднят. Маршруты GGC и Watchdog НЕ включены, чтобы не сломать YouTube!"
+      return 1
+    fi
     info "Проверка работы туннеля '${ifc}'..."
     sleep 2
     if _warp_check_tunnel_health "$ifc"; then
@@ -5379,8 +5400,15 @@ _warp_auto_bootstrap() {
       sleep 2
       if _warp_check_tunnel_health "$ifc"; then
         info "Туннель '${ifc}' проверен и работает!"
+      elif [ "$need_scan" -eq 0 ] && {
+        local new_peer
+        new_peer=$(_warp_find_peer_section "$ifc")
+        warn "Endpoint из существующего ${WS_CONF_OUT} не отвечает — подбираю новый рабочий endpoint..."
+        [ -n "$new_peer" ] && _warp_manual_switch_ep "$ifc" "$new_peer"
+      }; then
+        info "Туннель '${ifc}' проверен и работает!"
       else
-        error "Туннель '${ifc}' (${proto}) не отвечает (провайдер может блокировать ${proto} без обфускации). Маршруты GGC через WARP НЕ включены, чтобы не сломать YouTube!"
+        error "Туннель '${ifc}' (${proto}) не отвечает (провайдер может блокировать ${proto} без обфускации). Маршруты GGC и Watchdog НЕ включены, чтобы не сломать YouTube!"
         return 1
       fi
     fi
@@ -5402,7 +5430,9 @@ _warp_auto_bootstrap() {
       if ! _warp_iface_is_up "$ifc"; then
         warn "Не удалось поднять '${ifc}'. Диагностика ifstatus ${ifc}:"
         ifstatus "$ifc" 2>/dev/null | grep -E '"errors"|"code"|"up"|"pending"' | head -n 6 | sed 's/^/  /' || true
+        ifstatus "$ifc" 2>/dev/null | grep -q 'INVALID_PROTO' && warn "netifd не видит протокол '${cur_proto:-?}' — выполните: /etc/init.d/network restart"
         logread -e "$ifc" -e netifd -e wireguard -e amneziawg 2>/dev/null | tail -n 5 | sed 's/^/  /' || true
+        error "Интерфейс '${ifc}' не поднят. Маршруты GGC и Watchdog НЕ включены, чтобы не сломать YouTube!"
         return 1
       fi
     fi
@@ -5471,22 +5501,24 @@ menu_warp_ggc_routing() {
         pause
         ;;
       2)
-        if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
-          _warp_auto_bootstrap "$ifc" || { pause; continue; }
-        fi
         if [ "$r_cnt" -gt 0 ]; then
           echo "  Текущие подсети: ${cur_subs}"
           echo "  1) Задать/заменить подсети   2) Добавить подсети к текущим   3) Удалить все маршруты"
           read_menu "Выбор [1-3]: " || continue
           case "$CHOICE" in
-            1) _warp_prompt_subnets "$cur_subs" && _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS" ;;
+            1)
+              _warp_auto_bootstrap "$ifc" || { pause; continue; }
+              _warp_prompt_subnets "$cur_subs" && _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS"
+              ;;
             2)
+              _warp_auto_bootstrap "$ifc" || { pause; continue; }
               read_menu "Какие подсети добавить (через пробел): " || continue
               [ -n "$CHOICE" ] && _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${CHOICE}")"
               ;;
             3) _warp_remove_ggc_routes ;;
           esac
         else
+          _warp_auto_bootstrap "$ifc" || { pause; continue; }
           _warp_prompt_subnets "$WARP_GGC_DEFAULT_SUBNETS" && _warp_apply_ggc_routes "$ifc" "$REPLY_SUBNETS"
         fi
         pause
@@ -5528,9 +5560,7 @@ menu_warp_ggc_routing() {
         pause
         ;;
       7)
-        if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
-          _warp_auto_bootstrap "$ifc" || { pause; continue; }
-        fi
+        _warp_auto_bootstrap "$ifc" || { pause; continue; }
         _warp_detect_ggc_subnets "$ifc"
         pause
         ;;
