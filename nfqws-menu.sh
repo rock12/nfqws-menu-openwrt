@@ -2493,6 +2493,241 @@ restore_backup_menu() {
   service_restart "$init_s"
 }
 
+flowseal_nfqws1_options() {
+  local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}"
+  local raw_opt="${MENU_TMPDIR}/fs1_raw.txt" body
+  body=$(flowseal_options "$tmp_bat" "$gf_on" "$raw_opt") || return 1
+  body=$(printf '%s' "$body" | sed \
+    -e 's|/opt/zapret2/files/fake/|/etc/nfqws/blobs/|g' \
+    -e 's|/opt/zapret2/ipset/zapret-hosts-google\.txt|/etc/nfqws/lists/list-google.txt|g' \
+    -e 's|/opt/zapret2/ipset/zapret-hosts-user\.txt|/etc/nfqws/lists/list-general.txt|g' \
+    -e 's|/opt/zapret2/ipset/zapret-hosts-user-exclude\.txt|/etc/nfqws/lists/list-exclude.txt|g' \
+    -e 's|/opt/zapret2/ipset/zapret-ip-exclude\.txt|/etc/nfqws/lists/ipset-exclude.txt|g' \
+    -e 's|--ipset=/opt/zapret2/ipset/cust4\.txt --ipset=/opt/zapret2/ipset/zapret-ip-user\.txt|--ipset=/etc/nfqws/lists/ipset-all.txt|g' \
+    -e 's|/opt/zapret2/ipset/cust4\.txt|/etc/nfqws/lists/ipset-service.txt|g' \
+    -e 's|/opt/zapret2/ipset/cust1\.txt|/etc/nfqws/lists/list-general-user.txt|g' \
+    -e 's|/opt/zapret2/ipset/cust2\.txt|/etc/nfqws/lists/list-exclude-user.txt|g' \
+    -e 's|/opt/zapret2/ipset/zapret-ip-user-exclude\.txt|/etc/nfqws/lists/ipset-exclude-user.txt|g' \
+    -e 's|/opt/zapret2/ipset/zapret-ip-user\.txt|/etc/nfqws/lists/ipset-all.txt|g' \
+    -e 's|/opt/zapret2/ipset/|/etc/nfqws/lists/|g')
+
+  awk -v bfile="$tmp_blobs" '
+    BEGIN {
+      if (bfile != "") {
+        while ((getline line < bfile) > 0) {
+          if (match(line, /^[[:space:]]*[a-zA-Z0-9_-]+[[:space:]]*=[[:space:]]*"[^"]+"/)) {
+            k = line; sub(/[[:space:]]*=.*/, "", k); gsub(/^[[:space:]]+/, "", k)
+            v = line; sub(/^[^"]*"/, "", v); sub(/".*$/, "", v)
+            blobs[k] = "/etc/nfqws/blobs/" v
+          }
+        }
+        close(bfile)
+      }
+      RS = "[[:space:]]+--new([[:space:]]+|$)"
+    }
+    function add_fool(f) {
+      if (index("," fooling ",", "," f ",") == 0)
+        fooling = (fooling == "" ? f : fooling "," f)
+    }
+    function add_act(a) {
+      if (a == "drop" || a == "circular" || a == "tls_watchdog" || a == "yt_cdn_observe" || a == "wssize" || a == "wssize_fixer" || a == "wssize_compensate" || a == "wssize_first_retry") return
+      if (index("," acts ",", "," a ",") == 0)
+        acts = (acts == "" ? a : acts "," a)
+    }
+    {
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+      if ($0 == "") next
+      n = split($0, tok, /[[:space:]]+/)
+      acts = ""; fooling = ""; out = ""
+      is_udp = 0; is_http = 0; is_tls = 0; is_disc = 0
+      for (i = 1; i <= n; i++) {
+        t = tok[i]
+        if (t ~ /^--filter-udp=/ || t ~ /^--filter-l7=quic/) is_udp = 1
+        if (t ~ /^--filter-l7=.*(discord|stun)/) is_disc = 1
+        if (t ~ /^--filter-tcp=80$/ || t ~ /^--filter-l7=http$/) is_http = 1
+        if (t ~ /^--filter-tcp=.*443/ || t ~ /^--filter-l7=.*tls/) is_tls = 1
+        if (t ~ /^--(payload|lua-init|in-range|out-range|name|writable)=/) continue
+        if (t ~ /^--lua-desync=/) {
+          spec = substr(t, 14)
+          m = split(spec, parts, /:/)
+          act = parts[1]
+          if (act == "drop") {
+            add_act("fake")
+            out = out " --dpi-desync-ttl=1"
+            continue
+          }
+          add_act(act)
+          for (j = 2; j <= m; j++) {
+            p = parts[j]
+            if (p ~ /^repeats=/) out = out " --dpi-desync-repeats=" substr(p, 9)
+            else if (p ~ /^pos=/) out = out " --dpi-desync-split-pos=" substr(p, 5)
+            else if (p ~ /^seqovl=/) out = out " --dpi-desync-split-seqovl=" substr(p, 8)
+            else if (p ~ /^seqovl_pattern=/) {
+              bn = substr(p, 16)
+              bp = (bn in blobs ? blobs[bn] : "/etc/nfqws/blobs/" bn ".bin")
+              out = out " --dpi-desync-split-seqovl-pattern=" bp
+            } else if (p ~ /^blob=/) {
+              bn = substr(p, 6)
+              if (bn ~ /^0x/) bp = bn
+              else bp = (bn in blobs ? blobs[bn] : "/etc/nfqws/blobs/" bn ".bin")
+              if (is_disc) out = out " --dpi-desync-fake-discord=" bp " --dpi-desync-fake-stun=" bp
+              else if (is_udp) out = out " --dpi-desync-fake-quic=" bp
+              else if (is_http && !is_tls) out = out " --dpi-desync-fake-http=" bp
+              else out = out " --dpi-desync-fake-tls=" bp
+            } else if (p ~ /^ip_ttl=/) out = out " --dpi-desync-ttl=" substr(p, 8)
+            else if (p ~ /^ip_autottl=/) out = out " --dpi-desync-autottl=" substr(p, 12)
+            else if (p ~ /^ip_id=/) out = out " --ip-id=" substr(p, 7)
+            else if (p == "badsum") add_fool("badsum")
+            else if (p == "badseq") add_fool("badseq")
+            else if (p == "tcp_md5" || p == "md5sig") add_fool("md5sig")
+            else if (p == "tcp_ts_up" || p == "ts") add_fool("ts")
+            else if (p ~ /^tls_mod=/) out = out " --dpi-desync-fake-tls-mod=" substr(p, 9)
+            else if (p ~ /^host=/) out = out " --dpi-desync-hostfakesplit-mod=host=" substr(p, 6)
+          }
+        } else {
+          out = out " " t
+        }
+      }
+      if (acts != "") out = out " --dpi-desync=" acts
+      if (fooling != "") out = out " --dpi-desync-fooling=" fooling
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
+      if (out != "") {
+        if (printed++) printf " --new "
+        printf "%s", out
+      }
+    }
+  ' <<EOF
+$body
+EOF
+}
+
+nfqws1_apply_flowseal_bat() {
+  local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}" conf="$4" init_s="$5" old_isp="$6"
+  local gf_tcp="" gf_udp="" tcp_ports udp_ports full_opt first_blk custom_blk
+  if [ "$gf_on" -eq 1 ]; then
+    gf_tcp="1024-65535"; gf_udp="1024-65535"
+  fi
+  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+    sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+    sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+  [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
+  [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
+
+  full_opt=$(flowseal_nfqws1_options "$tmp_bat" "$tmp_blobs" "$gf_on") || { error "Не удалось конвертировать Flowseal .bat для nfqws v1."; return 1; }
+  [ -n "$full_opt" ] || { error "Пустая стратегия после конвертации."; return 1; }
+
+  # Загружаем нужные .bin blobs и списки Flowseal в /etc/nfqws/{blobs,lists}
+  local bdir="/etc/nfqws/blobs" ldir="/etc/nfqws/lists" bpath bname pair src dst
+  mkdir -p "$bdir" "$ldir"
+  for bpath in $(printf '%s' "$full_opt" | grep -oE '/etc/nfqws/blobs/[^[:space:]]+\.bin' | sort -u); do
+    bname=$(basename "$bpath")
+    bname=$(_safe_filename "$bname") || continue
+    if [ ! -s "${bdir}/${bname}" ]; then
+      info "Загрузка blob: ${bname}"
+      download_file "${FLOWSEAL_RAW}/bin/${bname}" "${bdir}/${bname}" 2>/dev/null || warn "Пропуск ${bname}"
+    fi
+  done
+  for pair in \
+    "list-google.txt:list-google.txt" \
+    "list-general.txt:list-general.txt" \
+    "list-exclude.txt:list-exclude.txt" \
+    "ipset-exclude.txt:ipset-exclude.txt" \
+    ".service/ipset-service.txt:ipset-service.txt"
+  do
+    src="${pair%%:*}"; dst="${pair#*:}"
+    if [ ! -s "${ldir}/${dst}" ]; then
+      case "$src" in
+        .service/*) download_file "${FLOWSEAL_RAW}/${src}" "${ldir}/${dst}" 2>/dev/null || true ;;
+        *)          download_file "${FLOWSEAL_RAW}/lists/${src}" "${ldir}/${dst}" 2>/dev/null || true ;;
+      esac
+    fi
+    [ -f "${ldir}/${dst}" ] || : > "${ldir}/${dst}"
+  done
+  for dst in list-general-user.txt list-exclude-user.txt ipset-exclude-user.txt ipset-all.txt; do
+    [ -f "${ldir}/${dst}" ] || : > "${ldir}/${dst}"
+  done
+
+  case "$full_opt" in
+    *" --new "*)
+      first_blk="${full_opt%% --new *}"
+      custom_blk="${full_opt#* --new }"
+      ;;
+    *)
+      first_blk="$full_opt"
+      custom_blk=""
+      ;;
+  esac
+
+  local tmp_conf="${MENU_TMPDIR}/nfqws1_fs.conf" old="${MENU_TMPDIR}/nfqws1_pre.conf" existed=0
+  cat > "$tmp_conf" <<EOF
+ISP_INTERFACE="${old_isp:-eth0}"
+IPV6_ENABLED=0
+TCP_PORTS="${tcp_ports}"
+UDP_PORTS="${udp_ports}"
+NFQWS_BASE_ARGS=""
+NFQWS_ARGS="${first_blk}"
+NFQWS_ARGS_QUIC=""
+NFQWS_ARGS_UDP=""
+NFQWS_ARGS_CUSTOM="${custom_blk}"
+NFQWS_EXTRA_ARGS=""
+USER="nobody"
+NFQUEUE_NUM=200
+CONFIG_VERSION=8
+EOF
+  fix_isp_interface "$tmp_conf" "$old_isp" || {
+    [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || true
+  }
+  keep_openwrt_settings "$conf" "$tmp_conf" || return 1
+  if [ -f "$conf" ]; then
+    cp "$conf" "$old" && backup_file "$conf" || return 1
+    existed=1
+  fi
+  mkdir -p "$(dirname "$conf")" && atomic_copy "$tmp_conf" "$conf" 600 || return 1
+  if ! sh -n "$conf" || ! service_restart "$init_s"; then
+    error "Ошибка применения Flowseal для nfqws v1. Возвращаю предыдущий конфиг."
+    if [ "$existed" = 1 ]; then
+      atomic_copy "$old" "$conf" 600 && service_restart "$init_s" || error "Проверьте сервис и резервную копию."
+    else
+      rm -f "$conf"
+    fi
+    return 1
+  fi
+  info "Стратегия Flowseal применена к nfqws v1 (${conf})."
+}
+
+nfqws1_menu_flowseal() {
+  local conf="$1" init_s="$2" old_isp="$3"
+  local bat_list="${MENU_TMPDIR}/fs1_bats.txt" tmp_blobs="${MENU_TMPDIR}/fs1_blobs.lua" tmp_bat="${MENU_TMPDIR}/fs1.bat"
+  info "Загрузка списка стратегий Flowseal..."
+  _zapret2_fetch_bat_list "$bat_list"
+  download_file "${FLOWSEAL_RAW}/lua/blobs.lua" "$tmp_blobs" 2>/dev/null || : > "$tmp_blobs"
+
+  echo
+  printf '%s\n' "${BOLD}── Импорт стратегии Flowseal (.bat → nfqws v1) ──${NC}"
+  local i=0 line map=""
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    i=$((i + 1))
+    map="${map}${i}|${line}
+"
+    printf "  %2d) %s\n" "$i" "$line"
+  done < "$bat_list"
+  echo "   0) ${LBL_BACK}"
+  read_menu "${LBL_PROMPT}" || return 0
+  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
+
+  local picked enc_bat gf_on=0
+  picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
+  [ -n "$picked" ] || { warn "Неверный выбор."; return 1; }
+  enc_bat=$(_z2_url_encode_name "$picked")
+  info "Скачивание ${picked}..."
+  download_file "${FLOWSEAL_RAW}/${enc_bat}" "$tmp_bat" || { error "Не удалось скачать ${picked}"; return 1; }
+  tr -d '\r' < "$tmp_bat" > "${tmp_bat}.lf" && mv -f "${tmp_bat}.lf" "$tmp_bat"
+  confirm_no "Включить Game Filter (1024-65535)?" && gf_on=1
+  nfqws1_apply_flowseal_bat "$tmp_bat" "$tmp_blobs" "$gf_on" "$conf" "$init_s" "$old_isp"
+}
+
 menu_strategies() {
   pick_nfqws_ver || return 0
   local ver="$NFQWS_VER"
@@ -2522,11 +2757,13 @@ menu_strategies() {
 "
     printf "  %2d) %s\n" "$i" "$s"
   done
+  [ "$ver" = "1" ] && echo "  88) Импорт стратегии Flowseal (.bat → nfqws v1)"
   echo "  99) Восстановить из бэкапа (.bak.*)"
   echo "   0) ${LBL_BACK}"
   read_menu "${LBL_PROMPT}" || return 0
   case "$CHOICE" in
     0|00|"") return 0 ;;
+    88) [ "$ver" = "1" ] && { nfqws1_menu_flowseal "$conf" "$init_s" "$old_isp"; return $?; } ;;
     99) restore_backup_menu "$conf" "$ver"; return $? ;;
   esac
 
