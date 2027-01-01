@@ -2,7 +2,7 @@
 
 Порт интерактивного меню [rndnaame/nfqws-menu](https://github.com/rndnaame/nfqws-menu) под **OpenWrt** в одном автономном скрипте `nfqws-menu.sh` (поддерживаются `opkg` для OpenWrt ≤ 24.10 и `apk` для OpenWrt 25.xx / Snapshot).
 
-Изменения и ограничения 1.0.78 описаны в [CHANGELOG.md](CHANGELOG.md).
+Изменения и ограничения 1.0.79 описаны в [CHANGELOG.md](CHANGELOG.md).
 
 ## Возможности
 
@@ -83,7 +83,7 @@ apk del wget-nossl 2>/dev/null || true
 
 ---
 
-## Установка и запуск тестовой версии 1.0.78
+## Установка и запуск тестовой версии 1.0.79
 
 Команды ниже используют ветку `openwrt-reliability`. Ветка `main` остаётся стабильной. Пункт 99 в старой версии не переключает ветку.
 

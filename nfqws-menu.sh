@@ -2,9 +2,10 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.78-openwrt
+# Версия: 1.0.79-openwrt
 
-SCRIPT_VERSION="1.0.78-openwrt"
+SCRIPT_VERSION="1.0.79-openwrt"
+export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -4103,9 +4104,12 @@ EOF
   fi
 
   # 2) zapret2 (UCI)
-  if zapret2_is_installed && command -v uci >/dev/null 2>&1; then
+  if zapret2_is_installed || [ -f /etc/config/zapret2 ] || uci -q get zapret2.config >/dev/null 2>&1; then
     local cur_opt base_opt block=""
-    backup_file /etc/config/zapret2
+    command -v uci >/dev/null 2>&1 || { error "zapret2 обнаружен, но утилита uci недоступна. PATH=$PATH"; return 1; }
+    uci -q get zapret2.config >/dev/null 2>&1 || { error "Не читается секция zapret2.config в /etc/config/zapret2."; return 1; }
+    [ -x /etc/init.d/zapret2 ] || { error "Конфигурация zapret2 есть, но /etc/init.d/zapret2 отсутствует или не исполняется."; return 1; }
+    backup_file /etc/config/zapret2 || { error "Не создан бэкап zapret2."; return 1; }
     if [ "$mode" = "off" ]; then
       if [ -f "$z2_bak" ]; then
         base_opt=$(cat "$z2_bak" 2>/dev/null || true)
@@ -4119,21 +4123,21 @@ EOF
         else
           base_opt=$(_z2_strip_yt_watchdog_opt "$base_opt")
         fi
-        uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         case "$base_opt" in
-          *wssize_fixer*|*wssize_compensate*) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true ;;
-          *) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true ;;
+          *wssize_fixer*|*wssize_compensate*) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; } ;;
+          *) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; } ;;
         esac
-        uci commit zapret2 2>/dev/null || true
+        uci commit zapret2 || { error "Не удалось сохранить UCI zapret2."; return 1; }
         rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
-        [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+        zapret2_apply_and_restart || { error "Не удалось перезапустить zapret2."; return 1; }
         applied=1
       fi
     else
       if [ ! -f "$z2_bak" ]; then
         cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
         mkdir -p "$MENU_DIR"
-        printf '%s' "$cur_opt" > "$z2_bak"
+        printf '%s' "$cur_opt" > "$z2_bak" || { error "Не удалось сохранить исходный профиль."; return 1; }
       else
         cur_opt=$(cat "$z2_bak" 2>/dev/null || true)
       fi
@@ -4143,10 +4147,10 @@ EOF
         printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' > /opt/zapret2/ipset/zapret-hosts-google.txt
       fi
       if [ "$mode" = "circular" ]; then
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         block="--new --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "circular_lite" ]; then
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         local z2_blob="fake_default_tls" z2_blob_def=""
         mkdir -p /opt/zapret2/files/fake
         if [ ! -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
@@ -4160,13 +4164,14 @@ EOF
       elif [ "$mode" = "wssize" ]; then
         [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "googlevideo_ws" ]; then
         local z2_ws_init="" z2_ws_desync=""
         mkdir -p /opt/zapret2/lua
         [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /opt/zapret2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-compensate.lua || true; }
         [ -s /opt/zapret2/lua/wssize-retry.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-retry.lua" /opt/zapret2/lua/wssize-retry.lua 2>/dev/null && chmod 0644 /opt/zapret2/lua/wssize-retry.lua || true; }
+        [ -s /opt/zapret2/lua/wssize-retry.lua ] && [ -s /opt/zapret2/lua/wssize-compensate.lua ] || { error "Не загружены Lua-файлы GooglevideoWS."; return 1; }
         if [ -s /opt/zapret2/lua/wssize-retry.lua ]; then
           z2_ws_init="${z2_ws_init}--ipcache-hostname --lua-init=@/opt/zapret2/lua/wssize-retry.lua "
           z2_ws_desync="${z2_ws_desync}--in-range=-s1 --lua-desync=wssize_first_retry "
@@ -4175,18 +4180,18 @@ EOF
           z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-compensate.lua "
           z2_ws_desync="${z2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
         fi
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all ${z2_ws_desync}--in-range=x --out-range=a --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "zero64" ]; then
         if [ -f "${MENU_DIR}/z2_yt_observe" ] || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
-          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
+          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         else
-          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
+          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         fi
         local z2_zero_def="--blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 "
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld"
       else
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
+        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
       local blobs rest_opt new_opt flat_opt
@@ -4233,15 +4238,15 @@ EOF
       else
         new_opt=$(_z2_strip_yt_watchdog_opt "$new_opt")
       fi
-      uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" 2>/dev/null || true
-      uci commit zapret2 2>/dev/null || true
-      printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode"
-      [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+      uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+      uci commit zapret2 || { error "Не удалось сохранить UCI zapret2."; return 1; }
+      zapret2_apply_and_restart || { error "UCI сохранена, но не удалось синхронизировать или перезапустить zapret2."; return 1; }
+      printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode" || return 1
       applied=1
     fi
   fi
 
-  [ "$applied" -eq 1 ]
+  [ "$applied" -eq 1 ] || { error "Профиль не применён. Проверьте /etc/nfqws2/nfqws2.conf, /etc/config/zapret2 и /etc/init.d/zapret2 (менеджер $PKG_MGR)."; return 1; }
 }
 
 _yt_toggle_cdn_observer() {
@@ -5790,38 +5795,29 @@ EOF
       6)
         if _yt_apply_custom_profile "circular"; then
           info "Профиль YouTube Circular (hostfakesplit x6 с авторотацией) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;
       7)
         if _yt_apply_custom_profile "nofake"; then
           info "Профиль YouTube без fake (multidisorder + drop QUIC) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;
       8)
         if _yt_apply_custom_profile "wssize"; then
           info "Профиль YouTube WSSize (wsize=1:scale=6 + multidisorder) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;
       9)
         if _yt_apply_custom_profile "circular_lite"; then
           info "Профиль YouTube Circular Lite (seqovl + autottl + Google blob) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;
       10)
-        _yt_apply_custom_profile "off" >/dev/null 2>&1 || true
-        info "Кастомный профиль YouTube отключён."
+        _yt_apply_custom_profile "off" && info "Кастомный профиль YouTube отключён."
         pause
         ;;
       11)
@@ -5880,16 +5876,12 @@ EOF
       15)
         if _yt_apply_custom_profile "googlevideo_ws"; then
           info "Профиль GooglevideoWS (wssize-compensate + wssize-retry) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;
       16)
         if _yt_apply_custom_profile "zero64"; then
           info "Профиль YouTube Zero64 (64B нулевой фейк + badsum + multidisorder) применён!"
-        else
-          warn "Не найден установленный nfqws2-keenetic или zapret2."
         fi
         pause
         ;;

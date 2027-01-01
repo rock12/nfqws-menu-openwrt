@@ -18,6 +18,8 @@ jobs:
           busybox ash -n nfqws-menu.sh
           busybox ash tests/check.sh
           bash tests/check.sh
+          busybox ash tests/profile.sh
+          bash tests/profile.sh
           shellcheck -s sh -S error tests/check.sh
           for file in *.lua; do luac5.1 -p "$file"; done
   upstream:
