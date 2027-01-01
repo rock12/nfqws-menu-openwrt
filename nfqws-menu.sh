@@ -3035,6 +3035,8 @@ menu_hosts() {
     all_num=$i
     printf "  %d) Все\n" "$all_num"
     printf "  %s55) Подобрать живой IP для превью YouTube (i.ytimg.com)%s\n" "$CYAN" "$NC"
+    printf "  %s56) Подобрать живой IP для Instagram (instagram.com / cdninstagram.com)%s\n" "$CYAN" "$NC"
+    printf "  %s57) Удалить пин Instagram из /etc/hosts%s\n" "$DIM" "$NC"
     printf "  %s66) Удалить пин превью (i.ytimg.com) из /etc/hosts%s\n" "$DIM" "$NC"
     printf "  %s77) Проверить и удалить мёртвые (/etc/hosts)%s\n" "$YELLOW" "$NC"
     printf "  %s88) Удалить записи%s\n" "$RED" "$NC"
@@ -3044,12 +3046,14 @@ menu_hosts() {
     read_menu "Выберите варианты [0]: " || return 0
     [ -z "$CHOICE" ] || [ "$CHOICE" = "0" ] || [ "$CHOICE" = "00" ] && return 0
 
-    local c want_ytimg=0 want_unpin=0 want_clean=0 want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
+    local c want_ytimg=0 want_insta=0 want_uninsta=0 want_unpin=0 want_clean=0 want_view=0 want_del=0 want_all=0 picked_nums="" _had_f=0
     case $- in *f*) _had_f=1 ;; esac
     set -f
     for c in $(printf '%s' "$CHOICE" | tr ',;' '  '); do
       case "$c" in
         55) want_ytimg=1 ;;
+        56) want_insta=1 ;;
+        57) want_uninsta=1 ;;
         66) want_unpin=1 ;;
         77) want_clean=1 ;;
         99) want_view=1 ;;
@@ -3139,6 +3143,115 @@ menu_hosts() {
         } >> /etc/hosts
         /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
         info "/etc/hosts обновлён, dnsmasq перезагружен!"
+      fi
+      pause
+      continue
+    fi
+
+    if [ "$want_insta" -eq 1 ]; then
+      if ! command -v curl >/dev/null 2>&1; then
+        error "Требуется curl."
+        pause
+        continue
+      fi
+      info "Поиск IPv4-адресов для Instagram (nslookup + DoH + известные пулы)..."
+      local ig_raw="${MENU_TMPDIR}/insta_ips.txt" ig_best="" ig_best_t="999999" ig_cdn="" ig_cdn_t="999999" yip yres ycode yt
+      : > "$ig_raw"
+      {
+        {
+          nslookup instagram.com 1.1.1.1 2>/dev/null || true
+          nslookup instagram.com 8.8.8.8 2>/dev/null || true
+          nslookup static.cdninstagram.com 1.1.1.1 2>/dev/null || true
+          nslookup scontent.cdninstagram.com 1.1.1.1 2>/dev/null || true
+        } | awk '
+          /^Server:/ { in_ans = 0; next }
+          /^Name:/   { in_ans = 1; next }
+          in_ans && /^Address/ {
+            for (i = 1; i <= NF; i++) {
+              if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+            }
+          }
+        '
+        for c in instagram.com static.cdninstagram.com; do
+          curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=${c}&type=A" 2>/dev/null | \
+            grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+            grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+        done
+        printf '%s\n' 57.144.244.34 57.144.248.34 157.240.9.174 57.144.244.192 57.144.244.128 31.13.66.63 31.13.67.20
+      } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ig_raw"
+
+      info "Проверка кандидатов по HTTPS + SNI (instagram.com)..."
+      while IFS= read -r yip || [ -n "$yip" ]; do
+        [ -z "$yip" ] && continue
+        yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+          --connect-timeout 3 --max-time 6 \
+          --resolve "instagram.com:443:${yip}" "https://instagram.com/" 2>/dev/null || true)
+        ycode="${yres%% *}"
+        yt="${yres##* }"
+        case "$ycode" in
+          2??|3??|401|403|404)
+            printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$yip" "$ycode" "$yt"
+            if awk -v a="$yt" -v b="$ig_best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+              ig_best_t="$yt"
+              ig_best="$yip"
+            fi
+            ;;
+          *)
+            printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$yip" "${ycode:-000}"
+            ;;
+        esac
+      done < "$ig_raw"
+      if [ -z "$ig_best" ]; then
+        warn "Живые IP для instagram.com не найдены (проверьте, что стратегия обхода TLS активна)."
+        pause
+        continue
+      fi
+      ig_cdn="$ig_best"
+      info "Проверка CDN-кандидатов (static.cdninstagram.com)..."
+      while IFS= read -r yip || [ -n "$yip" ]; do
+        [ -z "$yip" ] && continue
+        yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+          --connect-timeout 3 --max-time 6 \
+          --resolve "static.cdninstagram.com:443:${yip}" "https://static.cdninstagram.com/" 2>/dev/null || true)
+        ycode="${yres%% *}"
+        yt="${yres##* }"
+        case "$ycode" in
+          2??|3??|401|403|404)
+            if awk -v a="$yt" -v b="$ig_cdn_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+              ig_cdn_t="$yt"
+              ig_cdn="$yip"
+            fi
+            ;;
+        esac
+      done < "$ig_raw"
+      info "Лучший IP: instagram.com=${ig_best} (${ig_best_t}s), CDN=${ig_cdn}"
+      if confirm_yes "Закрепить ${ig_best} / ${ig_cdn} для Instagram и CDN в /etc/hosts?"; then
+        backup_file /etc/hosts
+        if grep -q '# BEGIN nfqws-menu instagram' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu instagram' /etc/hosts 2>/dev/null; then
+          sed -i '/# BEGIN nfqws-menu instagram/,/# END nfqws-menu instagram/d' /etc/hosts 2>/dev/null || true
+        fi
+        _ensure_trailing_newline /etc/hosts
+        {
+          echo "# BEGIN nfqws-menu instagram"
+          echo "${ig_best} instagram.com www.instagram.com graph.instagram.com i.instagram.com api.instagram.com"
+          echo "${ig_cdn} static.cdninstagram.com scontent.cdninstagram.com scontent-hel3-1.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net fbcdn.net"
+          echo "# END nfqws-menu instagram"
+        } >> /etc/hosts
+        /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+        info "/etc/hosts обновлён, dnsmasq перезагружен!"
+      fi
+      pause
+      continue
+    fi
+
+    if [ "$want_uninsta" -eq 1 ]; then
+      if grep -q '# BEGIN nfqws-menu instagram' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu instagram' /etc/hosts 2>/dev/null; then
+        backup_file /etc/hosts
+        sed -i '/# BEGIN nfqws-menu instagram/,/# END nfqws-menu instagram/d' /etc/hosts 2>/dev/null || true
+        /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+        info "Пин Instagram удалён из /etc/hosts."
+      else
+        info "Пин Instagram в /etc/hosts не найден."
       fi
       pause
       continue
