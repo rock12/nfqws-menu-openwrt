@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.77-openwrt
+# Версия: 1.0.78-openwrt
 
-SCRIPT_VERSION="1.0.77-openwrt"
+SCRIPT_VERSION="1.0.78-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -1261,9 +1261,25 @@ _zapret2_owrt_arch() {
   echo "$a"
 }
 
+z2_local_apk() {
+  local mode="$1" arch="$2" base="$3" ui="$4"
+  verify_z2_asset "zapret2_$arch.apk" "$base" || return 1
+  set -- "$base"
+  if [ -n "$ui" ]; then
+    verify_z2_asset luci-app-zapret2.apk "$ui" || return 1
+    set -- "$base" "$ui"
+  fi
+  case "$mode" in
+    check) set -- --simulate "$@" ;;
+    install) ;;
+    *) return 1 ;;
+  esac
+  apk add --no-network --no-cache --repositories-file /dev/null --allow-untrusted "$@"
+}
+
 zapret2_install() {
   check_free_space_kb 6144 || return 1
-  local owrt_arch ext tmp_z2 tmp_luci
+  local owrt_arch ext tmp_z2 tmp_luci local_only=0
   owrt_arch=$(_zapret2_owrt_arch)
   if [ -z "$owrt_arch" ]; then
     error "Не удалось определить архитектуру OpenWrt (OPENWRT_ARCH)."
@@ -1298,15 +1314,29 @@ zapret2_install() {
   if [ -n "$tmp_luci" ]; then verify_z2_asset "luci-app-zapret2.$ext" "$tmp_luci" || return 1; fi
   if [ "$PKG_MGR" = apk ]; then
     apk verify "$tmp_z2" && { [ -z "$tmp_luci" ] || apk verify "$tmp_luci"; } || {
-      error "apk не подтвердил подпись. Проверьте ключ издателя zapret2. Старые пакеты сохранены."
-      return 1
+      warn "apk не подтвердил подпись. SHA-256 скачанных файлов совпадает с закреплёнными суммами v1.0.9."
+      warn "Подпись издателя не подтверждена. Исключение действует только для локальной установки без сети."
+      confirm_no "Разрешить разовую установку этих APK без доверенной подписи?" || return 1
+      local_only=1
+      # Dependencies of the pinned v1.0.9 release use normal feed trust.
+      set -- nftables curl gzip coreutils coreutils-sort coreutils-sleep kmod-nft-nat kmod-nft-offload kmod-nft-queue
+      if [ -n "$tmp_luci" ]; then set -- "$@" luci-base; fi
+      apk add "$@" || { error "Не установлены зависимости OpenWrt."; return 1; }
+      z2_local_apk check "$owrt_arch" "$tmp_z2" "$tmp_luci" || {
+        error "Проверка локальной установки не прошла. Старые пакеты сохранены."
+        return 1
+      }
     }
   else
     opkg_wait || return 1
   fi
   switch_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic || return 1
   local rc=0
-  if [ "$PKG_MGR" = apk ]; then
+  if [ "$local_only" = 1 ]; then
+    z2_local_apk install "$owrt_arch" "$tmp_z2" "$tmp_luci" || rc=$?
+    [ -z "$tmp_luci" ] || rm -f "$tmp_luci"
+    tmp_luci=""
+  elif [ "$PKG_MGR" = apk ]; then
     apk add "$tmp_z2" || rc=$?
   else
     opkg_wait && opkg install "$tmp_z2" || rc=$?

@@ -2,13 +2,13 @@
 
 Порт интерактивного меню [rndnaame/nfqws-menu](https://github.com/rndnaame/nfqws-menu) под **OpenWrt** в одном автономном скрипте `nfqws-menu.sh` (поддерживаются `opkg` для OpenWrt ≤ 24.10 и `apk` для OpenWrt 25.xx / Snapshot).
 
-Изменения и ограничения 1.0.77 описаны в [CHANGELOG.md](CHANGELOG.md).
+Изменения и ограничения 1.0.78 описаны в [CHANGELOG.md](CHANGELOG.md).
 
 ## Возможности
 
 ### Установка и система (`1..4`)
 - **`1. Установка NFQWS / NFQWS2 / Web / DoH`** — установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)
-- **`2. zapret2 + LuCI и стратегии Flowseal`** — установка и управление [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с обязательной проверкой подписи и `.ipk`) со взаимным исключением с `nfqws*-keenetic`:
+- **`2. zapret2 + LuCI и стратегии Flowseal`** — установка и управление [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с проверкой подписи и отдельным подтверждением для локальных APK v1.0.9 с закреплёнными SHA-256 и `.ipk`) со взаимным исключением с `nfqws*-keenetic`:
   - Загрузка `blobs`, `lua` и списков из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) с маппингом на файлы LuCI:
     - `list-google.txt` → `zapret-hosts-google.txt` (*Google hostname entries*)
     - `list-general.txt` → `zapret-hosts-user.txt` (*User hostname entries*)
@@ -83,7 +83,7 @@ apk del wget-nossl 2>/dev/null || true
 
 ---
 
-## Установка и запуск тестовой версии 1.0.77
+## Установка и запуск тестовой версии 1.0.78
 
 Команды ниже используют ветку `openwrt-reliability`. Ветка `main` остаётся стабильной. Пункт 99 в старой версии не переключает ветку.
 

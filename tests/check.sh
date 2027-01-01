@@ -5,7 +5,7 @@ d=$(mktemp -d ./test.XXXXXX)
 trap 'exec 3>&-; rm -rf "$d"' EXIT
 MENU_TMPDIR=$d
 MENU_DIR=$MENU_TMPDIR
-for f in pkg_update pkg_install pkg_remove opkg_wait atomic_copy backup_file validate_archive stage_feed_package switch_remove remove_installed file_sha256 fetch_key zapret2_install verify_z2_asset menu_strategies _safe_filename; do
+for f in pkg_update pkg_install pkg_remove opkg_wait atomic_copy backup_file validate_archive stage_feed_package switch_remove remove_installed file_sha256 fetch_key z2_local_apk zapret2_install verify_z2_asset menu_strategies _safe_filename; do
   sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh >> "$d/functions"
 done
 . "$d/functions"
@@ -113,3 +113,34 @@ done
 grep -qx 'mock/zapret2_x86_64.apk' "$d/urls"
 grep -qx 'mock/zapret2_x86_64.ipk' "$d/urls"
 echo "PASS bad APK/IPK blocked before package removal"
+# Simulate a missing signing key without touching any router paths.
+if [ -n "${APK_FIXTURES:-}" ]; then
+  _zapret2_owrt_arch() { echo aarch64_cortex-a53; }
+  download_file() { cp "$APK_FIXTURES/${1##*/}" "$2"; }
+else
+  verify_z2_asset() { grep -qx bad "$2"; }
+fi
+PKG_MGR=apk
+apk() {
+  echo "$*" >> "$d/apk-log"
+  case "$1" in verify) return 1 ;; esac
+  case "$*" in *--simulate*) return "$simulate_rc" ;; esac
+  return 0
+}
+simulate_rc=0
+if zapret2_install; then exit 1; fi
+[ ! -f "$d/switched" ]
+[ "$(wc -l < "$d/apk-log")" -eq 1 ]
+confirm_no() { return 0; }
+simulate_rc=1
+if zapret2_install; then exit 1; fi
+[ ! -f "$d/switched" ]
+simulate_rc=0
+if zapret2_install; then exit 1; fi
+[ -f "$d/switched" ]
+z2_local_apk install "$(_zapret2_owrt_arch)" "$d/zapret2.apk" "$d/luci-app-zapret2.apk"
+grep -q '^add nftables .* luci-base$' "$d/apk-log"
+grep -q '^add --no-network --no-cache --repositories-file /dev/null --allow-untrusted .*zapret2.apk .*luci-app-zapret2.apk$' "$d/apk-log"
+echo changed > "$d/zapret2.apk"
+if z2_local_apk install "$(_zapret2_owrt_arch)" "$d/zapret2.apk" ""; then exit 1; fi
+echo "PASS consent, signed dependencies, simulation, offline APKs, recheck"
