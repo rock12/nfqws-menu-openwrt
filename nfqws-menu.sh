@@ -926,6 +926,7 @@ ask_web_install() {
 # Stage the target before removing a conflicting package.
 stage_feed_package() {
   local name="$1" dir="$MENU_TMPDIR/feed-$1" ext
+  rm -rf "$dir" 2>/dev/null || true
   mkdir -p "$dir" || return 1
   case "$PKG_MGR" in
     opkg) ext=ipk; opkg_wait && (cd "$dir" && opkg download "$name") || return 1 ;;
@@ -2325,7 +2326,7 @@ validate_openwrt_strategy() {
         if (key=="IPV6_ENABLED" && $0 !~ /^[01]$/) bad()
         if (key ~ /^(UDP|TCP)_PORTS$/ && split($0,ports,/[,:]/)>15) bad()
         if ($0 ~ /^"/) {quoted=1; sub(/^"/,"")}
-        else if ($0 !~ /^[a-zA-Z0-9_.,:-]+$/) bad()
+        else if ($0 !~ /^[a-zA-Z0-9_.,:-]*$/) bad()
       }
       if (v==2 && key ~ /^NFQWS_/ && key!="NFQWS_ARGS_CUSTOM" && /--new/) bad()
       if (quoted && /"/) {
