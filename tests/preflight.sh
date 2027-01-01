@@ -56,6 +56,7 @@ unset COLUMNS
 [ "$(menu_width 3< /dev/null)" = 64 ]
 sed -n '/^menu_columns() {$/,/^}$/p' nfqws-menu.sh | sed 's/\[ -t 1 \]/true/' > "$d/layout"
 . "$d/layout"
+if grep -Fq '%*' "$d/layout"; then exit 1; fi
 for UI_LANG in ru en; do
   COLUMNS=96
   draw_menu > "$d/rendered"
@@ -66,3 +67,9 @@ for UI_LANG in ru en; do
   [ "$(grep -c '^ *[0-9]*)' "$d/rendered")" = 26 ]
 done
 echo 'PASS wide, narrow and missing stty'
+COLUMNS=96
+awk() { echo partial; return 1; }
+draw_menu > "$d/rendered"
+[ "$(grep -c '^ *[0-9]*)' "$d/rendered")" = 26 ]
+if grep -q partial "$d/rendered"; then exit 1; fi
+echo 'PASS fallback after awk failure'

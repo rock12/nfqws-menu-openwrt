@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.82-openwrt
+# Версия: 1.0.83-openwrt
 
-SCRIPT_VERSION="1.0.82-openwrt"
+SCRIPT_VERSION="1.0.83-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -8340,12 +8340,19 @@ menu_width() {
 }
 
 menu_columns() {
-  local width=0
+  local width=0 items formatted
   if [ -t 1 ]; then { width=$(menu_width); } 3>&1; fi
   if [ "$width" -ge 64 ]; then
-    LC_ALL=C awk 'NR<=13 {left[NR]=$0; next}
+    items=$(cat)
+    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk 'NR<=13 {left[NR]=$0; next}
       {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
-       printf "%s%*s%s\n",s,33-length(w),"",$0}'
+       for(i=length(w);i<33;i++) s=s " "
+       print s $0}
+      END {if(NR!=26) exit 1}' 2>/dev/null) && [ -n "$formatted" ]; then
+      printf '%s\n' "$formatted"
+    else
+      printf '%s\n' "$items"
+    fi
   else
     cat
   fi
