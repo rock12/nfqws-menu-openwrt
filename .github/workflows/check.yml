@@ -20,6 +20,8 @@ jobs:
           bash tests/check.sh
           busybox ash tests/profile.sh
           bash tests/profile.sh
+          busybox ash tests/sync.sh
+          bash tests/sync.sh
           shellcheck -s sh -S error tests/check.sh
           for file in *.lua; do luac5.1 -p "$file"; done
   upstream:
@@ -27,4 +29,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rndnaame/nfqws-menu
+          path: upstream
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Flowseal/zapret-discord-youtube
+          path: flow
+          persist-credentials: false
+      - run: |
+          sudo apt-get update && sudo apt-get install -y busybox
+          busybox ash tests/compat.sh upstream flow
       - run: bash tests/upstreams.sh >> "$GITHUB_STEP_SUMMARY"

@@ -45,3 +45,11 @@ unset -f uci
 if _yt_apply_custom_profile googlevideo_ws 2>"$d/error"; then exit 1; fi
 grep -q 'uci' "$d/error"
 echo "PASS missing UCI, missing service and commit failure"
+rm -f "$d/etc/config/zapret2"
+mv "$d/opt/zapret2" "$d/old"
+PKG_MGR=apk
+confirm_no() { return 0; }
+zapret2_install() { echo offered > "$d/install"; return 1; }
+if _yt_apply_custom_profile googlevideo_ws 2>"$d/error"; then exit 1; fi
+test -s "$d/install"
+echo "PASS missing engine opens installer"

@@ -5,7 +5,7 @@ d=$(mktemp -d ./test.XXXXXX)
 trap 'exec 3>&-; rm -rf "$d"' EXIT
 MENU_TMPDIR=$d
 MENU_DIR=$MENU_TMPDIR
-for f in pkg_update pkg_install pkg_remove opkg_wait atomic_copy backup_file validate_archive stage_feed_package switch_remove remove_installed file_sha256 fetch_key z2_local_apk zapret2_install verify_z2_asset menu_strategies _safe_filename; do
+for f in pkg_update pkg_install pkg_remove opkg_wait atomic_copy backup_file validate_archive stage_feed_package switch_remove remove_installed file_sha256 fetch_key z2_local_apk zapret2_install verify_z2_asset menu_strategies load_strategy validate_openwrt_strategy keep_openwrt_settings _safe_filename; do
   sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh >> "$d/functions"
 done
 . "$d/functions"
@@ -87,7 +87,7 @@ confirm_no() { return 1; }
 service_restart() { return "$rc"; }
 mkdir -p "$STRAT_CACHE_DIR/nfqws1"
 src="$STRAT_CACHE_DIR/nfqws1/test.conf"
-echo 'MODE_LIST="test"' > "$src"
+printf '%s\n' 'CONFIG_VERSION=8' 'ISP_INTERFACE="eth3"' 'NFQWS_ARGS="test"' 'MODE_LIST="test"' > "$src"
 echo "$(file_sha256 "$src")  strategies/nfqws1/test.conf" > "$REPO_SHA256SUMS_CACHE"
 rc=1
 if menu_strategies >/dev/null; then exit 1; fi
@@ -121,6 +121,7 @@ else
   verify_z2_asset() { grep -qx bad "$2"; }
 fi
 PKG_MGR=apk
+pkg_is_installed() { return 1; }
 apk() {
   echo "$*" >> "$d/apk-log"
   case "$1" in verify) return 1 ;; esac

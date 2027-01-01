@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.79-openwrt
+# Версия: 1.0.80-openwrt
 
-SCRIPT_VERSION="1.0.79-openwrt"
+SCRIPT_VERSION="1.0.80-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -338,7 +338,13 @@ pkg_version() {
       ' /usr/lib/opkg/status 2>/dev/null
       ;;
     apk)
-      apk info -v "$pkg" 2>/dev/null | head -1 | awk '{print $1}' | sed "s|^${pkg}-||"
+      local installed=""
+      if [ -r /lib/apk/db/installed ]; then
+        installed=$(awk -v p="$pkg" '/^P:/ {matchpkg=(substr($0,3)==p)} matchpkg && /^V:/ {print substr($0,3); exit}' /lib/apk/db/installed)
+      fi
+      if [ -n "$installed" ]; then printf '%s\n' "$installed"
+      else apk list --installed "$pkg" 2>/dev/null | awk -v p="$pkg-" 'index($1,p)==1 {print substr($1,length(p)+1); exit}'
+      fi
       ;;
   esac
 }
@@ -1317,12 +1323,22 @@ zapret2_install() {
     apk verify "$tmp_z2" && { [ -z "$tmp_luci" ] || apk verify "$tmp_luci"; } || {
       warn "apk не подтвердил подпись. SHA-256 скачанных файлов совпадает с закреплёнными суммами v1.0.9."
       warn "Подпись издателя не подтверждена. Исключение действует только для локальной установки без сети."
-      confirm_no "Разрешить разовую установку этих APK без доверенной подписи?" || return 1
+      confirm_no "Разрешить разовую установку этих APK без доверенной подписи?" || {
+        warn "Установка отменена. Скачивание APK само по себе не устанавливает zapret2."
+        return 1
+      }
       local_only=1
       # Dependencies of the pinned v1.0.9 release use normal feed trust.
       set -- nftables curl gzip coreutils coreutils-sort coreutils-sleep kmod-nft-nat kmod-nft-offload kmod-nft-queue
       if [ -n "$tmp_luci" ]; then set -- "$@" luci-base; fi
-      apk add "$@" || { error "Не установлены зависимости OpenWrt."; return 1; }
+      local dep missing=""
+      for dep in "$@"; do
+        pkg_is_installed "$dep" || missing="$missing $dep"
+      done
+      # Only names from the fixed OpenWrt dependency list above.
+      if [ -n "$missing" ]; then
+        apk add $missing || { error "Не установлены зависимости OpenWrt:$missing"; return 1; }
+      fi
       z2_local_apk check "$owrt_arch" "$tmp_z2" "$tmp_luci" || {
         error "Проверка локальной установки не прошла. Старые пакеты сохранены."
         return 1
@@ -1362,7 +1378,11 @@ zapret2_install() {
     [ "$rc_luci" -ne 0 ] && warn "Не удалось установить luci-app-zapret2 (возможно, отсутствует LuCI) — сам zapret2 установлен."
   fi
 
-  /etc/init.d/zapret2 enable && zapret2_apply_and_restart || return 1
+  if ! pkg_is_installed zapret2 || [ ! -x /etc/init.d/zapret2 ]; then
+    error "После установки $PKG_MGR не найден пакет zapret2 или /etc/init.d/zapret2."
+    return 1
+  fi
+  /etc/init.d/zapret2 enable && zapret2_apply_and_restart || { error "Пакет установлен, но служба не запустилась."; return 1; }
   info "zapret2 установлен!"
 }
 
@@ -1377,9 +1397,33 @@ zapret2_uninstall() {
   info "zapret2 удалён."
 }
 
+zapret2_running() {
+  local pid exe
+  for pid in $(pidof nfqws2 2>/dev/null); do
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null)
+    case "$exe" in /opt/zapret2/*/nfqws2|/opt/zapret2/nfqws2) return 0 ;; esac
+  done
+  return 1
+}
+
+zapret2_health() {
+  local rules
+  zapret2_running || { error "Процесс nfqws2 из /opt/zapret2 не найден. Проверьте logread -e zapret2."; return 1; }
+  if command -v nft >/dev/null 2>&1; then
+    rules=$(nft list table inet zapret2 2>/dev/null) || rules=""
+    if ! printf '%s\n' "$rules" | grep -qw queue; then
+      warn "Процесс запущен. В inet zapret2 не подтверждены правила queue. Проверьте nft list tables."
+    fi
+    if grep -q '^DISABLE_IPV6=1' /opt/zapret2/config 2>/dev/null; then
+      info "IPv6 отключён в конфиге zapret2. Настройки LAN не менялись."
+    fi
+  fi
+}
 zapret2_apply_and_restart() {
   if [ -x /opt/zapret2/sync_config.sh ]; then /opt/zapret2/sync_config.sh || return 1; fi
-  service_restart /etc/init.d/zapret2
+  service_restart /etc/init.d/zapret2 || return 1
+  sleep 1
+  zapret2_health
 }
 
 zapret2_apply_balanced_preset() {
@@ -1521,7 +1565,7 @@ menu_zapret2() {
     printf '%s\n' "${BOLD}── zapret2 + LuCI (Dushnilin/zapret2-openwrt) ──${NC}"
     if zapret2_is_installed; then
       v=$(pkg_version "zapret2")
-      [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1 && st="${GREEN}запущен${NC}" || st="${DIM}остановлен${NC}"
+      zapret2_running && st="${GREEN}запущен${NC}" || st="${DIM}остановлен${NC}"
       printf "  Статус: %s (%s) — %s\n" "${GREEN}установлен${NC}" "${v:-?}" "$st"
     else
       printf "  Статус: %s\n" "${DIM}не установлен${NC}"
@@ -1541,7 +1585,7 @@ menu_zapret2() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1) zapret2_install; pause ;;
-      2) [ -x /etc/init.d/zapret2 ] && { [ -x /opt/zapret2/sync_config.sh ] && /opt/zapret2/sync_config.sh >/dev/null 2>&1 || true; /etc/init.d/zapret2 restart; } && info "zapret2 перезапущен" || error "Служба zapret2 не найдена"; pause ;;
+      2) zapret2_apply_and_restart && info "zapret2 перезапущен"; pause ;;
       3) [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 stop && info "zapret2 остановлен" || error "Служба zapret2 не найдена"; pause ;;
       4) zapret2_sync_flowseal_assets; pause ;;
       5) zapret2_select_flowseal_strategy; pause ;;
@@ -1664,25 +1708,8 @@ EOF
   fi
 }
 
-# Применение скачанного Flowseal .bat к UCI zapret2
-# _zapret2_apply_flowseal_bat <tmp_bat> <tmp_blobs> <gf_on:0|1> [quiet:0|1]
-_zapret2_apply_flowseal_bat() {
-  local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}" quiet="${4:-0}"
-  local gf_tcp="" gf_udp=""
-  if [ "$gf_on" -eq 1 ]; then
-    gf_tcp="1024-65535"
-    gf_udp="1024-65535"
-  fi
-
-  local tcp_ports udp_ports
-  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
-    sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
-  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
-    sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
-  [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
-  [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
-
-  local raw_opt="${MENU_TMPDIR}/flowseal_opt.txt"
+flowseal_options() {
+  local tmp_bat="$1" gf_on="$2" raw_opt="$3"
   awk -v gf="$gf_on" '
     BEGIN { started = 0; skip_gf = 0; pending_new = "" }
     /winws2\.exe/ {
@@ -1748,8 +1775,31 @@ _zapret2_apply_flowseal_bat() {
 
   local body_opt
   body_opt=$(tr -d '\n' < "$raw_opt" | sed 's/  */ /g; s/^ //; s/ $//')
-  [ -z "$body_opt" ] && return 1
+  [ -n "$body_opt" ] || return 1
+  case "$body_opt" in *--wf-*|*winws*.exe*|*%[A-Za-z]*%*|*/opt/etc/*|*--fastpath-workaround*) return 1 ;; esac
+  printf '%s\n' "$body_opt"
+}
 
+# Применение скачанного Flowseal .bat к UCI zapret2
+# _zapret2_apply_flowseal_bat <tmp_bat> <tmp_blobs> <gf_on:0|1> [quiet:0|1]
+_zapret2_apply_flowseal_bat() {
+  local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}" quiet="${4:-0}"
+  local gf_tcp="" gf_udp=""
+  if [ "$gf_on" -eq 1 ]; then
+    gf_tcp="1024-65535"
+    gf_udp="1024-65535"
+  fi
+
+  local tcp_ports udp_ports
+  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+    sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+    sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
+  [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
+  [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
+
+  local body_opt
+  body_opt=$(flowseal_options "$tmp_bat" "$gf_on" "$MENU_TMPDIR/flowseal_opt.txt") || { error "Неподдерживаемые параметры Flowseal для OpenWrt."; return 1; }
   local blob_args="" bname bfile fake_dir="/opt/zapret2/files/fake" list_dir="/opt/zapret2/ipset"
   mkdir -p "$fake_dir" "$list_dir"
   local used_blobs
@@ -1861,23 +1911,19 @@ _zapret2_apply_flowseal_bat() {
       ;;
   esac
 
-  [ "$quiet" -eq 0 ] && backup_file /etc/config/zapret2
-  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$tcp_ports"
-  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$udp_ports"
-  case "$final_opt" in
-    *wssize_compensate*|*wssize_fixer*)
-      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
-      ;;
-    *)
-      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" 2>/dev/null || true
-      ;;
-  esac
-  uci_set_val "zapret2.config.NFQWS2_OPT" "$final_opt"
-  uci commit zapret2
-  [ "$quiet" -eq 0 ] && rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
-
+  if [ "$quiet" -eq 0 ]; then backup_file /etc/config/zapret2 || return 1; fi
+  local keepalive=0
+  case "$final_opt" in *wssize_compensate*|*wssize_fixer*) keepalive=443 ;; esac
+  uci_set_val zapret2.config.NFQWS2_PORTS_TCP "$tcp_ports" &&
+    uci_set_val zapret2.config.NFQWS2_PORTS_UDP "$udp_ports" &&
+    uci_set_val zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE "$keepalive" &&
+    uci_set_val zapret2.config.NFQWS2_OPT "$final_opt" &&
+    uci commit zapret2 || { error "Не удалось записать параметры zapret2."; return 1; }
   if [ -x /etc/init.d/zapret2 ]; then
-    zapret2_apply_and_restart
+    zapret2_apply_and_restart || return 1
+    if [ "$quiet" -eq 0 ]; then
+      rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog"
+    fi
     return 0
   fi
   return 2
@@ -2160,7 +2206,12 @@ list_strategies() {
 
 detect_isp_interface() {
   local iface=""
-  if command -v ip >/dev/null 2>&1; then
+  if command -v ubus >/dev/null 2>&1 && command -v jsonfilter >/dev/null 2>&1; then
+    local wan
+    wan=$(ubus call network.interface.wan status 2>/dev/null)
+    [ -z "$wan" ] || iface=$(jsonfilter -s "$wan" -e '@.l3_device' 2>/dev/null)
+  fi
+  if [ -z "$iface" ] && command -v ip >/dev/null 2>&1; then
     iface=$(ip route 2>/dev/null | awk '/^default/ {for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
   fi
   if [ -z "$iface" ]; then
@@ -2255,6 +2306,70 @@ adapt_conf_paths_openwrt() {
     "$conf"
 }
 
+# Read the configuration as data. Never source a downloaded file to inspect it.
+validate_openwrt_strategy() {
+  local f="$1" v="$2"
+  sh -n "$f" || return 1
+  awk -v v="$v" '
+    function bad() {print "OpenWrt: incompatible " key " (line " NR ")"; fail=1; exit 1}
+    !quoted && /^[[:space:]]*(#|$)/ {next}
+    {
+      if ($0 ~ /\/opt\/(etc|var|bin|sbin)\// || $0 ~ /[$][(]|`/) bad()
+      if (!quoted) {
+        if (!match($0,/^[A-Z][A-Z_0-9]*=/)) bad()
+        key=substr($0,1,RLENGTH-1)
+        if (key !~ /^(NFQWS_(BASE_ARGS|EXTRA_ARGS|ARGS(_(CUSTOM|QUIC|UDP|IPSET))?)|ISP_INTERFACE|IPV6_ENABLED|NFQUEUE_NUM|CONFIG_VERSION|MODE_(LIST|ALL|AUTO)|USER|POLICY_(NAME|EXCLUDE)|LOG_(LEVEL|DEBUG_PATH)|TCP_PORTS|UDP_PORTS|FLOWSEAL_IPSET_ARGS|ARGS_BLOCK16)$/) bad()
+        if (++seen[key]>1) bad()
+        $0=substr($0,RLENGTH+1)
+        if (key=="CONFIG_VERSION" && $0!=(v==1?8:1)) bad()
+        if (key=="IPV6_ENABLED" && $0 !~ /^[01]$/) bad()
+        if (key ~ /^(UDP|TCP)_PORTS$/ && split($0,ports,/[,:]/)>15) bad()
+        if ($0 ~ /^"/) {quoted=1; sub(/^"/,"")}
+        else if ($0 !~ /^[a-zA-Z0-9_.,:-]+$/) bad()
+      }
+      if (v==2 && key ~ /^NFQWS_/ && key!="NFQWS_ARGS_CUSTOM" && /--new/) bad()
+      if (quoted && /"/) {
+        if (!sub(/"[[:space:]]*$/,"") || /"/) bad()
+        quoted=0
+      }
+    }
+    END {if (fail || quoted || !seen["CONFIG_VERSION"] || !seen["NFQWS_ARGS"] || !seen["ISP_INTERFACE"]) exit 1}
+  ' "$f"
+}
+
+load_strategy() {
+  local v="$1" name="$2" out="$3" cache path expected got
+  _safe_filename "$name" >/dev/null || return 1
+  path="strategies/nfqws$v/$name"
+  cache="$STRAT_CACHE_DIR/nfqws$v/$name"
+  expected=$(awk -v path="$path" '$2==path {print $1; exit}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null)
+  [ -n "$expected" ] || { error "Нет SHA256 для $name. Обновите каталог (99 → 3)."; return 1; }
+  if [ -f "$cache" ] && [ "$(file_sha256 "$cache")" = "$expected" ]; then
+    cp "$cache" "$out" || return 1
+  else
+    download_file "$RAW_BASE/$path" "$out" || return 1
+  fi
+  got=$(file_sha256 "$out")
+  [ "$got" = "$expected" ] || { error "SHA256 не совпадает: $name"; return 1; }
+  tr -d '\r' < "$out" > "$out.lf" && adapt_conf_paths_openwrt "$out.lf" &&
+    validate_openwrt_strategy "$out.lf" "$v" || return 1
+  if [ ! -f "$cache" ] || [ "$(file_sha256 "$cache")" != "$got" ]; then
+    mkdir -p "$(dirname "$cache")" && atomic_copy "$out" "$cache" 600 || warn "Кэш не записан."
+  fi
+  mv -f "$out.lf" "$out"
+}
+
+keep_openwrt_settings() {
+  local old="$1" new="$2" key val
+  [ -f "$old" ] || return 0
+  for key in IPV6_ENABLED NFQUEUE_NUM LOG_LEVEL POLICY_EXCLUDE; do
+    val=$(sed -n "s/^$key=//p" "$old" | head -1 | tr -d '"\r')
+    case "$val" in ''|*[!0-9]*) continue ;; esac
+    case "$key:$val" in IPV6_ENABLED:[01]|POLICY_EXCLUDE:[01]|NFQUEUE_NUM:*|LOG_LEVEL:*) ;; *) continue ;; esac
+    set_conf_var "$new" "$key" "$val" 0 || return 1
+  done
+  return 0
+}
 sync_blobs_and_lua_for_conf() {
   local conf="$1" ver="$2" bdir ldir lua_dir
   bdir=$(nfqws_blobs_dir "$ver")
@@ -2415,25 +2530,13 @@ menu_strategies() {
   fi
 
   local tmp_conf="${MENU_TMPDIR}/${picked}"
-  local cache="$STRAT_CACHE_DIR/nfqws$ver/$picked" expected got old="$MENU_TMPDIR/pre-strategy" existed=0
-  _safe_filename "$picked" >/dev/null || return 1
-  expected=$(awk -v path="strategies/nfqws$ver/$picked" '$2==path {print $1; exit}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null)
-  if ! download_file "$RAW_BASE/strategies/nfqws$ver/$picked" "$tmp_conf"; then
-    warn "Нет сети. Проверяю локальную копию."
-    cp "$cache" "$tmp_conf" || return 1
-  fi
-  got=$(file_sha256 "$tmp_conf")
-  if [ -z "$got" ] || [ "$got" != "$expected" ]; then
-    error "Стратегия не соответствует SHA256SUMS. Обновите кэш при наличии сети."
-    return 1
-  fi
-  mkdir -p "${cache%/*}" && atomic_copy "$tmp_conf" "$cache" 600 || warn "Кэш не записан."
-  tr -d '\r' < "$tmp_conf" > "$tmp_conf.lf" && mv -f "$tmp_conf.lf" "$tmp_conf" || return 1
-  adapt_conf_paths_openwrt "$tmp_conf" || return 1
+  local old="$MENU_TMPDIR/pre-strategy" existed=0
+  load_strategy "$ver" "$picked" "$tmp_conf" || return 1
   fix_isp_interface "$tmp_conf" "$old_isp" || {
     [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || return 1
   }
 
+  keep_openwrt_settings "$conf" "$tmp_conf" || return 1
   sh -n "$tmp_conf" && sync_blobs_and_lua_for_conf "$tmp_conf" "$ver" || return 1
   if [ -f "$conf" ]; then
     cp "$conf" "$old" && backup_file "$conf" || return 1
@@ -3274,7 +3377,7 @@ diag_quick_check() {
   [ "$HAS_NFQWS1" -eq 1 ] && { nfqws_service_running 1 && info "nfqws (v1): запущен" || warn "nfqws (v1): остановлен"; }
   [ "$HAS_NFQWS2" -eq 1 ] && { nfqws_service_running 2 && info "nfqws2 (v2): запущен" || warn "nfqws2 (v2): остановлен"; }
   if zapret2_is_installed; then
-    if [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1; then
+    if zapret2_running; then
       info "zapret2 (nfqws2): запущен"
     else
       warn "zapret2 (nfqws2): остановлен"
@@ -3635,9 +3738,10 @@ diag_auto_benchmark() {
   warn "Автоподбор (${mode}, доменов: ${total}) по очереди применит каждую стратегию, перезапустит nfqws${ver} и проверит доступность."
   confirm_no "Начать автоподбор?" || return 0
 
-  backup_file "$conf"
+  [ -n "$old_isp" ] || { error "Не определён WAN OpenWrt."; return 1; }
+  backup_file "$conf" || return 1
   local orig_bak="${MENU_TMPDIR}/orig_bench.conf" orig_existed=0
-  [ -f "$conf" ] && { cp -f "$conf" "$orig_bak"; orig_existed=1; }
+  [ -f "$conf" ] && { cp -f "$conf" "$orig_bak" || return 1; orig_existed=1; }
   res_file="${MENU_TMPDIR}/bench_results.txt"
   : > "$res_file"
 
@@ -3669,19 +3773,18 @@ diag_auto_benchmark() {
   tmp_conf="${MENU_TMPDIR}/bench_cand.conf"
   for s in $list; do
     printf '%s' "${CYAN}[*] Тест: ${s} ... ${NC}"
-    if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${s}" "$tmp_conf"; then
-      echo "${RED}download fail${NC}"
+    if ! load_strategy "$ver" "$s" "$tmp_conf"; then
+      warn "Пропуск $s: загрузка или проверка не пройдена."
       continue
     fi
-    tr -d '\r' < "$tmp_conf" > "${tmp_conf}.lf" && mv -f "${tmp_conf}.lf" "$tmp_conf"
-    adapt_conf_paths_openwrt "$tmp_conf"
-    cp -f "$tmp_conf" "$conf"
-    if [ -n "$old_isp" ]; then
-      set_conf_var "$conf" "ISP_INTERFACE" "$old_isp" 1
-      set_conf_var "$conf" "IPV6_ENABLED" "$ipv6_val" 0
-    fi
-    sync_blobs_and_lua_for_conf "$conf" "$ver" >/dev/null 2>&1 || true
-    service_restart "$init_s"
+    set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 &&
+      set_conf_var "$tmp_conf" IPV6_ENABLED "$ipv6_val" 0 &&
+      keep_openwrt_settings "$orig_bak" "$tmp_conf" &&
+      sync_blobs_and_lua_for_conf "$tmp_conf" "$ver" &&
+      atomic_copy "$tmp_conf" "$conf" 600 && service_restart "$init_s" || {
+        warn "Не запущена стратегия $s, результат не учитывается."
+        continue
+      }
     sleep 2
 
     _diag_check_urls_file "$url_file" 0
@@ -3695,9 +3798,9 @@ diag_auto_benchmark() {
     fi
     printf "%d|%s|%d/%d\n" "$score" "$s" "$score" "$total" >> "$res_file"
     if [ "$score" -gt "$best_score" ]; then
+      atomic_copy "$tmp_conf" "$best_conf" 600 || continue
       best_score="$score"
       best_strat="$s"
-      cp -f "$tmp_conf" "$best_conf"
       cp -f "${MENU_TMPDIR}/diag_last_detail.txt" "${MENU_TMPDIR}/diag_best_detail.txt" 2>/dev/null || true
     fi
   done
@@ -3716,8 +3819,7 @@ diag_auto_benchmark() {
   fi
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
-    cp -f "$best_conf" "$conf"
-    fix_isp_interface "$conf" "$old_isp"
+    atomic_copy "$best_conf" "$conf" 600 || { _bench_restore_trap; }
     if [ "$had_rkn" -eq 1 ]; then
       local ldir rkn_p
       ldir=$(nfqws_lists_dir "$ver")
@@ -3729,14 +3831,15 @@ diag_auto_benchmark() {
         fi
       fi
     fi
-    sync_blobs_and_lua_for_conf "$conf" "$ver"
-    service_restart "$init_s"
+    sync_blobs_and_lua_for_conf "$conf" "$ver" && service_restart "$init_s" || {
+      error "Не удалось применить победителя. Возвращаю исходный конфиг."
+      _bench_restore_trap
+    }
     info "Применена стратегия: ${best_strat}"
   elif [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ]; then
     [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
-    cp -f "$orig_bak" "$conf"
-    service_restart "$init_s"
-    info "Восстановлен исходный конфиг."
+    atomic_copy "$orig_bak" "$conf" 600 && service_restart "$init_s" &&
+      info "Восстановлен исходный конфиг." || error "Проверьте восстановление $conf."
   elif [ "$orig_existed" -eq 0 ] && [ -n "$conf" ]; then
     [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
     rm -f "$conf" 2>/dev/null || true
@@ -3922,9 +4025,22 @@ _yt_apply_custom_profile() {
   local z2_bak="${MENU_DIR}/z2_yt_orig.opt"
   local applied=0
 
+  if [ "$mode" != off ] && [ ! -f "$n2_conf" ] && ! zapret2_is_installed &&
+     [ ! -f /etc/config/zapret2 ] && ! uci -q get zapret2.config >/dev/null 2>&1; then
+    if pkg_is_installed nfqws2-keenetic; then
+      error "Пакет nfqws2-keenetic есть, но отсутствует $n2_conf."
+      return 1
+    fi
+    warn "Нет установленного движка для профиля. Установка меню не устанавливает zapret2."
+    confirm_no "Перейти к установке zapret2 + LuCI через $PKG_MGR (пункт 2 → 1)?" || return 1
+    zapret2_install || return 1
+    info "Проверьте базовые настройки zapret2 и повторно выберите профиль."
+    return 1
+  fi
+
   # 1) nfqws2-keenetic
   if [ -f "$n2_conf" ]; then
-    backup_file "$n2_conf"
+    backup_file "$n2_conf" || return 1
     if grep -q '# BEGIN nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null && grep -q '# END nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu YT-Fix/,/# END nfqws-menu YT-Fix/d' "$n2_conf"
     fi
@@ -3959,7 +4075,7 @@ EOF
       if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     elif [ "$mode" = "nofake" ]; then
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
@@ -3979,7 +4095,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=1,midsld,sniext+1"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     elif [ "$mode" = "wssize" ]; then
       mkdir -p /etc/nfqws2/lists
@@ -4005,7 +4121,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=midsld"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     elif [ "$mode" = "circular_lite" ]; then
       local yt_blob="fake_default_tls" yt_blob_def=""
@@ -4043,7 +4159,7 @@ EOF
       if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     elif [ "$mode" = "googlevideo_ws" ]; then
       mkdir -p /etc/nfqws2/lua
@@ -4075,7 +4191,7 @@ ${n2_ws_desync}--in-range=x --out-range=a
 --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     elif [ "$mode" = "zero64" ]; then
       mkdir -p /etc/nfqws2/lists
@@ -4095,10 +4211,10 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=midsld"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     else
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     fi
   fi
@@ -4266,7 +4382,7 @@ _yt_toggle_cdn_observer() {
       awk '/^# BEGIN nfqws-menu YT-Observe/{skip=1;next}/^# END nfqws-menu YT-Observe/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_obs.tmp" && mv -f "${MENU_TMPDIR}/n2_obs.tmp" "$n2_conf"
       sed -i -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_observe_mode='\''log_add'\''[[:space:]]*||g; s|--lua-init=yt_cdn_list_path='\''[^'\'']*'\''[[:space:]]*||g; s|--lua-init=@/etc/nfqws2/lua/yt-cdn-observe\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
       _trim_trailing_blank_lines "$n2_conf"
-      service_restart /etc/init.d/nfqws2-keenetic
+      service_restart /etc/init.d/nfqws2-keenetic || return 1
       applied=1
     fi
     if zapret2_is_installed && command -v uci >/dev/null 2>&1 && [ -f "${MENU_DIR}/z2_yt_observe" ]; then
@@ -7267,6 +7383,188 @@ menu_remove() {
 # ---------------------------------------------------------------------------
 # 99. Обновление (информация / проверка)
 # ---------------------------------------------------------------------------
+# Only refresh data. Never execute an upstream installer or replace the active strategy in cron.
+sync_catalog() {
+  local index="$MENU_TMPDIR/catalog" sums="$MENU_TMPDIR/blob-index" v f name digest rc=0
+  download_file "$RAW_BASE/SHA256SUMS" "$index" || return 1
+  awk 'length($1)==64 && $1 ~ /^[a-f0-9]+$/ {
+    if ($2 ~ /^strategies\/nfqws1\/[A-Za-z0-9_.-]+\.conf$/) a++
+    if ($2 ~ /^strategies\/nfqws2\/[A-Za-z0-9_.-]+\.conf$/) b++
+    if ($2 ~ /^strategies\/blobs\/[A-Za-z0-9_.-]+\.bin$/) {
+      sub(/^strategies\/blobs\//,"",$2); print $1 "  " $2; c++
+    }
+  } END {if (!a || !b || !c) exit 1}' "$index" > "$sums" || return 1
+  for v in 1 2; do
+    for f in "$STRAT_CACHE_DIR/nfqws$v/"*.conf; do
+      [ -f "$f" ] || continue
+      name=${f##*/}
+      digest=$(awk -v path="strategies/nfqws$v/$name" '$2==path {print $1; exit}' "$index")
+      [ -n "$digest" ] || { warn "Больше нет в каталоге: $name"; continue; }
+      [ "$(file_sha256 "$f")" != "$digest" ] || continue
+      ( REPO_SHA256SUMS_CACHE="$index"; load_strategy "$v" "$name" "$MENU_TMPDIR/candidate" ) &&
+        [ "$(file_sha256 "$f")" = "$digest" ] || rc=1
+    done
+  done
+  [ "$rc" = 0 ] || return 1
+  atomic_copy "$sums" "$BLOBS_SUMS_CACHE" 600 && atomic_copy "$index" "$REPO_SHA256SUMS_CACHE" 600
+}
+
+sync_flow_lists() {
+  local name next="$MENU_TMPDIR/list.next" cache dst old new pair rc=0
+  mkdir -p "$CACHE_DIR/flowseal" || return 1
+  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt; do
+    name=${pair%%:*}
+    dst="/opt/zapret2/ipset/${pair#*:}"
+    cache="$CACHE_DIR/flowseal/$name"
+    if ! download_file "$FLOWSEAL_RAW/lists/$name" "$next" ||
+       ! awk 'length>512 || /[^a-zA-Z0-9._:^*\/-]/ {exit 1} /[a-zA-Z0-9]/ {n++} END {if (!n) exit 1}' "$next"; then
+      warn "Не прошёл проверку $name"; rc=1; continue
+    fi
+    old=$(file_sha256 "$cache" 2>/dev/null || true)
+    new=$(file_sha256 "$next")
+    [ -n "$new" ] || return 1
+    [ "$new" != "$old" ] || continue
+    if [ -n "$old" ] && [ -f "$dst" ] && [ "$(file_sha256 "$dst")" = "$old" ]; then
+      backup_file "$dst" && atomic_copy "$next" "$dst" 644 || { rc=1; continue; }
+      info "Обновлён $dst. Применится при следующем перезапуске."
+    else
+      info "$name сохранён только в кэше. Локальный список не изменён."
+    fi
+    atomic_copy "$next" "$cache" 600 || rc=1
+  done
+  return "$rc"
+}
+
+# Fetch only a matching OpenWrt release, never Entware packages or a whole system upgrade.
+stage_z2_release() {
+  local json="$MENU_TMPDIR/z2.json" arch ext tag file digest dir current have idx
+  command -v jsonfilter >/dev/null 2>&1 || { warn "Для проверки релиза zapret2 нужен jsonfilter."; return 1; }
+  case "$PKG_MGR" in apk) ext=apk ;; opkg) ext=ipk ;; *) return 1 ;; esac
+  arch=$(_zapret2_owrt_arch)
+  _safe_filename "$arch" >/dev/null || return 1
+  download_file "https://api.github.com/repos/Dushnilin/zapret2-openwrt/releases/latest" "$json" || return 1
+  tag=$(jsonfilter -i "$json" -e '@.tag_name')
+  printf '%s\n' "$tag" | grep -Eq '^v[0-9]+(\.[0-9]+){2,3}$' || return 1
+  current=$(pkg_version zapret2)
+  current=${current%%-*}
+  printf '%s\n' "zapret2: ${current:-?} → $tag ($arch, $ext)"
+  [ -n "$current" ] || return 1
+  if [ "$current" = "${tag#v}" ]; then rm -f "$CACHE_DIR/z2-next/version"; return 0; fi
+  awk -v a="$current" -v b="${tag#v}" 'BEGIN {
+    if (a !~ /^[0-9.]+$/) exit 1
+    split(a,x,"[.]"); split(b,y,"[.]")
+    for(i=1;i<=4;i++) if (x[i]+0!=y[i]+0) exit !(y[i]+0>x[i]+0)
+    exit 1
+  }' || return 0
+  dir="$CACHE_DIR/z2-next"
+  mkdir -p "$dir" || return 1
+  : > "$MENU_TMPDIR/z2.next" || return 1
+  rm -f "$dir/version"
+  for file in "zapret2_$arch.$ext" "luci-app-zapret2.$ext"; do
+    idx=$(jsonfilter -i "$json" -e '@.assets[*].name' | awk -v file="$file" '$0==file {print NR-1}')
+    case "$idx" in ''|*[!0-9]*) warn "Нет файла $file"; return 1 ;; esac
+    digest=$(jsonfilter -i "$json" -e "@.assets[$idx].digest")
+    digest=${digest#sha256:}
+    printf '%s\n' "$digest" | grep -Eq '^[0-9a-f]{64}$' || { warn "Нет SHA256 для $file"; return 1; }
+    have=$(file_sha256 "$dir/$file" 2>/dev/null || true)
+    if [ "$have" != "$digest" ]; then
+      download_file "https://github.com/Dushnilin/zapret2-openwrt/releases/download/$tag/$file" "$MENU_TMPDIR/package" &&
+        [ "$(file_sha256 "$MENU_TMPDIR/package")" = "$digest" ] &&
+        atomic_copy "$MENU_TMPDIR/package" "$dir/$file" 600 || return 1
+    fi
+    printf '%s  %s\n' "$digest" "$file" >> "$MENU_TMPDIR/z2.next" || return 1
+  done
+  atomic_copy "$MENU_TMPDIR/z2.next" "$dir/SHA256SUMS" 600 || return 1
+  printf '%s\n' "$tag" > "$dir/version"
+  info "Загружен $tag. Для установки используйте 99 → 5."
+}
+
+install_staged_z2() {
+  local dir="$CACHE_DIR/z2-next" tag ext base ui
+  pkg_is_installed zapret2 || { warn "Для первой установки используйте 2 → 1."; return 1; }
+  [ -s "$dir/version" ] || { warn "Нет подготовленного обновления."; return 1; }
+  [ ! -d /tmp/nfqws-upstream.lock ] || { warn "Дождитесь окончания синхронизации."; return 1; }
+  tag=$(cat "$dir/version")
+  case "$PKG_MGR" in apk) ext=apk ;; opkg) ext=ipk ;; *) return 1 ;; esac
+  base="zapret2_$(_zapret2_owrt_arch).$ext"
+  ui="luci-app-zapret2.$ext"
+  [ -s "$dir/$base" ] && [ -s "$dir/$ui" ] &&
+    grep -Fqx "$(file_sha256 "$dir/$base")  $base" "$dir/SHA256SUMS" &&
+    grep -Fqx "$(file_sha256 "$dir/$ui")  $ui" "$dir/SHA256SUMS" || { error "Суммы или архитектура не совпадают."; return 1; }
+  set -- "$dir/$base"
+  if pkg_is_installed luci-app-zapret2; then set -- "$@" "$dir/$ui"; fi
+  if [ "$PKG_MGR" = apk ]; then
+    apk verify "$@" || { error "Для новой версии нужна доверенная подпись APK."; return 1; }
+  fi
+  confirm_no "Обновить zapret2 до $tag из релиза Dushnilin после бэкапа?" || return 0
+  menu_backup_all && pkg_update || return 1
+  if [ "$PKG_MGR" = apk ]; then
+    apk add "$@" || return 1
+  else
+    opkg_wait && opkg install "$@" || return 1
+  fi
+  rm -f "$dir/version"
+  info "Проверьте конфигурацию после обновления $tag."
+}
+upgrade_openwrt_feeds() {
+  local p names="" available="$MENU_TMPDIR/available"
+  for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+    if pkg_is_installed "$p"; then names="$names $p"; fi
+  done
+  [ -n "$names" ] || return 0
+  pkg_update || return 1
+  case "$PKG_MGR" in
+    opkg) opkg_wait && opkg list-upgradable > "$available" || return 1 ;;
+    apk) apk list --upgradable > "$available" || return 1 ;;
+    *) return 1 ;;
+  esac
+  set --
+  for p in $names; do
+    if awk -v p="$p" '$1==p || (index($1,p "-")==1 && substr($1,length(p)+2,1) ~ /[0-9]/) {found=1} END {exit !found}' "$available"; then
+      set -- "$@" "$p"
+    fi
+  done
+  [ "$#" -gt 0 ] || return 0
+  menu_backup_all || return 1
+  case "$PKG_MGR" in
+    opkg) opkg_wait && opkg upgrade "$@" ;;
+    apk) apk add --upgrade "$@" ;;
+  esac
+}
+sync_upstreams() (
+  local lock=/tmp/nfqws-upstream.lock rc=0
+  mkdir "$lock" 2>/dev/null || { warn "Синхронизация уже запущена."; exit 1; }
+  trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+  trap 'exit 1' INT TERM HUP
+  [ "$(overlay_free_kb)" -ge 2048 ] || { error "Недостаточно места в overlay."; exit 1; }
+  sync_catalog && info "Каталог NFQWS и кэш стратегий обновлены." || { error "Ошибка синхронизации NFQWS."; rc=1; }
+  if [ -d /opt/zapret2/ipset ]; then sync_flow_lists || rc=1; fi
+  if pkg_is_installed zapret2; then stage_z2_release || rc=1; fi
+  if [ -f "$MENU_DIR/auto-feeds" ]; then upgrade_openwrt_feeds || { error "Ошибка обновления NFQWS."; rc=1; }; fi
+  [ "$rc" = 0 ] && date > "$CACHE_DIR/last-sync"
+  exit "$rc"
+)
+
+sync_schedule() {
+  local cron=/etc/crontabs/root out="$MENU_TMPDIR/root.cron" marker="# nfqws-menu-upstream" self
+  self=$(_resolve_self_path)
+  case "$self" in /etc/*|/root/*|/usr/*) ;; *) error "Установите меню в постоянную память."; return 1 ;; esac
+  case "$self" in *[!A-Za-z0-9_./-]*) return 1 ;; esac
+  [ -x /etc/init.d/cron ] || { error "Нет службы cron."; return 1; }
+  mkdir -p /etc/crontabs || return 1
+  if [ -f "$cron" ]; then
+    atomic_copy "$cron" "$MENU_DIR/cron-before-sync.bak" 600 || return 1
+    awk '!/ # nfqws-menu-upstream$/' "$cron" > "$out" || return 1
+  else
+    : > "$out"
+  fi
+  if ! grep -q ' # nfqws-menu-upstream$' "$cron" 2>/dev/null; then
+    confirm_no "Ежедневно в 04:17 обновлять каталог, кэш и неизменённые списки Flowseal (пакеты по настройке 6)?" || return 0
+    echo "17 4 * * * /bin/sh $self sync 2>&1 | logger -t nfqws-sync $marker" >> "$out"
+    /etc/init.d/cron enable || return 1
+  fi
+  atomic_copy "$out" "$cron" 600 && /etc/init.d/cron restart
+}
 menu_update_self() {
   local url_file="${MENU_DIR}/self_update_url" self_path tmp_self
   [ -f "$url_file" ] && SELF_UPDATE_URL=$(tr -d ' \t\r\n' < "$url_file" 2>/dev/null)
@@ -7281,9 +7579,28 @@ menu_update_self() {
     else
       echo "  2) Задать URL для самообновления nfqws-menu.sh"
     fi
+    echo "  3) Обновить каталог, кэш стратегий и списки Flowseal сейчас"
+    if grep -q ' # nfqws-menu-upstream$' /etc/crontabs/root 2>/dev/null; then
+      echo "  4) Выключить ежедневное обновление в 04:17"
+    else
+      echo "  4) Включить ежедневное обновление в 04:17"
+    fi
+    echo "  5) Установить загруженное обновление zapret2 для OpenWrt"
+    if [ -f "$MENU_DIR/auto-feeds" ]; then echo "  6) Выключить автообновление пакетов NFQWS"; else echo "  6) Включить автообновление пакетов NFQWS ($PKG_MGR)"; fi
+    [ ! -s "$CACHE_DIR/last-sync" ] || info "Последняя успешная синхронизация: $(cat "$CACHE_DIR/last-sync")"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
+      6)
+        if [ -f "$MENU_DIR/auto-feeds" ]; then
+          rm -f "$MENU_DIR/auto-feeds"
+        elif confirm_no "Обновлять установленные NFQWS и Web через $PKG_MGR при синхронизации? Возможен перезапуск служб. Откат пакетов вручную."; then
+          touch "$MENU_DIR/auto-feeds" || error "Настройка не сохранена."
+        fi
+        ;;
+      3) sync_upstreams || warn "Не все источники обновлены."; pause ;;
+      5) install_staged_z2 || error "Обновление zapret2 не выполнено."; pause ;;
+      4) sync_schedule || error "Ошибка настройки cron."; pause ;;
       1)
         rm -f "$REPO_SHA256SUMS_CACHE" "$BLOBS_SUMS_CACHE" 2>/dev/null || true
         if [ -d "$STRAT_CACHE_DIR" ] && confirm_yes "Очистить также оффлайн-кэш стратегий (${STRAT_CACHE_DIR})?"; then
@@ -7386,7 +7703,7 @@ show_installed() {
   fi
   if zapret2_is_installed; then
     v=$(pkg_version "zapret2")
-    [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 status >/dev/null 2>&1 && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
+    zapret2_running && st="${GREEN}⚡${NC}" || st="${DIM}(${LBL_STOPPED})${NC}"
     printf "  %-22s %s %s\n" "zapret2 (LuCI)" "${CYAN}${v:-installed}${NC}" "$st"
     any=1
   fi
@@ -7525,6 +7842,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
 Использование: menu [команда]
 
 Команды:
+  sync           Синхронизация по настройкам пункта 99
   1, nfqws       Установка NFQWS / NFQWS2 / Web / DoH
   2, z2, zapret2 Меню zapret2 + LuCI и стратегии Flowseal
   z2-auto        Автонастройка zapret2 (4K YouTube + Discord + сайты)
@@ -7584,6 +7902,7 @@ dispatch_choice() {
   esac
 }
 
+if [ "${1:-}" = sync ]; then sync_upstreams; exit $?; fi
 ensure_menu_symlink
 
 CLI_MODE=0
