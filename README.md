@@ -2,7 +2,7 @@
 
 Порт интерактивного меню [rndnaame/nfqws-menu](https://github.com/rndnaame/nfqws-menu) под **OpenWrt** в одном автономном скрипте `nfqws-menu.sh` (поддерживаются `opkg` для OpenWrt ≤ 24.10 и `apk` для OpenWrt 25.xx / Snapshot).
 
-Изменения и ограничения 1.0.81 описаны в [CHANGELOG.md](CHANGELOG.md).
+Изменения и ограничения 1.0.82 описаны в [CHANGELOG.md](CHANGELOG.md).
 
 ## Проверка до применения
 

@@ -4,7 +4,7 @@ d=$(mktemp -d ./diagnosis.XXXXXX)
 trap 'rm -rf "$d"' EXIT
 MENU_TMPDIR=$d
 PKG_MGR=apk
-for f in strategy_check check_note dispatch_choice menu_columns draw_menu; do
+for f in strategy_check check_note dispatch_choice menu_width menu_columns draw_menu; do
   sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh |
     sed 's@/tmp/nfqws-diagnosis.txt@"$d"/last@g;s@bin=$(command -v .*@bin=$d/bin@;s@\[ -x @"test" -f @;s@"test" -f "\(.*\)" \]@test -f "\1"@;s@"$bin" --help@sh "$bin" --help@' >> "$d/functions"
 done
@@ -46,3 +46,23 @@ for fn in menu_install_nfqws menu_zapret2 menu_apk_sig_fix menu_openwrt_mirrors 
 done
 [ "$(dispatch_choice 99)" = menu_update_self ]
 echo 'PASS RU/EN menu 1..25, legacy update'
+stty() { read -r line && echo "$line"; }
+echo '24 96' > "$d/size"
+COLUMNS=40
+[ "$(menu_width 3< "$d/size" < /dev/null)" = 96 ]
+stty() { return 1; }
+[ "$(menu_width 3< /dev/null)" = 40 ]
+unset COLUMNS
+[ "$(menu_width 3< /dev/null)" = 64 ]
+sed -n '/^menu_columns() {$/,/^}$/p' nfqws-menu.sh | sed 's/\[ -t 1 \]/true/' > "$d/layout"
+. "$d/layout"
+for UI_LANG in ru en; do
+  COLUMNS=96
+  draw_menu > "$d/rendered"
+  grep -q ' 1).*14)' "$d/rendered"
+  grep -q '13).* 0)' "$d/rendered"
+  COLUMNS=40
+  draw_menu > "$d/rendered"
+  [ "$(grep -c '^ *[0-9]*)' "$d/rendered")" = 26 ]
+done
+echo 'PASS wide, narrow and missing stty'

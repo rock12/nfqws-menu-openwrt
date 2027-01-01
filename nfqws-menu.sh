@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.81-openwrt
+# Версия: 1.0.82-openwrt
 
-SCRIPT_VERSION="1.0.81-openwrt"
+SCRIPT_VERSION="1.0.82-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -8329,12 +8329,23 @@ show_installed() {
   [ "$any" -eq 0 ] && printf "  %s\n" "${DIM}${LBL_NONE}${NC}"
 }
 
+menu_width() {
+  local size
+  # stdin here contains the menu. Query the terminal on stdout instead.
+  size=$(stty size 2>/dev/null <&3) || size=""
+  size=${size##* }
+  case "$size" in ''|0|*[!0-9]*) size=${COLUMNS:-0} ;; esac
+  case "$size" in ''|0|*[!0-9]*) size=64 ;; esac
+  printf '%s\n' "$size"
+}
+
 menu_columns() {
-  local width="${COLUMNS:-}"
-  if [ -t 1 ] && [ -z "$width" ]; then width=$(stty size 2>/dev/null | awk '{print $2}'); fi
-  case "$width" in ''|*[!0-9]*) width=0 ;; esac
-  if [ -t 1 ] && [ "$width" -ge 72 ] && [ "${TERM:-}" != dumb ]; then
-    awk 'NR<=13 {left[NR]=$0; next} {printf "%s\033[37G%s\n",left[NR-13],$0}'
+  local width=0
+  if [ -t 1 ]; then { width=$(menu_width); } 3>&1; fi
+  if [ "$width" -ge 64 ]; then
+    LC_ALL=C awk 'NR<=13 {left[NR]=$0; next}
+      {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
+       printf "%s%*s%s\n",s,33-length(w),"",$0}'
   else
     cat
   fi
