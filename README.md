@@ -83,30 +83,32 @@ apk del wget-nossl 2>/dev/null || true
 
 ---
 
-## Установка и запуск
+## Установка и запуск тестовой версии 1.0.77
+
+Команды ниже используют ветку `openwrt-reliability`. Ветка `main` остаётся стабильной. Пункт 99 в старой версии не переключает ветку.
 
 **Универсальная команда с авто-перебором зеркал (если GitHub заблокирован):**
 ```sh
-mkdir -p /etc/nfqws-menu && for u in "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh" "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh" "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh"; do wget -O /etc/nfqws-menu/nfqws-menu.sh "$u" 2>/dev/null && grep -q 'SCRIPT_VERSION=' /etc/nfqws-menu/nfqws-menu.sh && break; done && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+mkdir -p /etc/nfqws-menu && for u in "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/nfqws-menu.sh" "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/nfqws-menu.sh" "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/nfqws-menu.sh" "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/nfqws-menu.sh" "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/nfqws-menu.sh"; do wget -O /etc/nfqws-menu/nfqws-menu.sh "$u" 2>/dev/null && grep -q 'SCRIPT_VERSION=' /etc/nfqws-menu/nfqws-menu.sh && break; done && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 ```
 
 **Через jsDelivr (предпочтительно):**
 ```sh
-mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 ```
 
 **Резервные зеркала (если основной jsDelivr или GitHub не открываются):**
 ```sh
 # Через Gcore jsDelivr:
-mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 
 # Через ghproxy.net:
-mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 ```
 
 **С GitHub raw:**
 ```sh
-mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
+mkdir -p /etc/nfqws-menu && wget -O /etc/nfqws-menu/nfqws-menu.sh https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/nfqws-menu.sh && chmod +x /etc/nfqws-menu/nfqws-menu.sh && sh /etc/nfqws-menu/nfqws-menu.sh
 ```
 
 При первом запуске создаётся ссылка `/usr/bin/menu`, после чего меню вызывается командой:

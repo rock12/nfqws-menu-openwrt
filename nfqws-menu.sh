@@ -9,7 +9,7 @@ REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
 API_BASE="https://api.github.com/repos/${REPO}"
-OPENWRT_RAW_BASE="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main"
+OPENWRT_RAW_BASE="https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability"
 SELF_UPDATE_URL="${OPENWRT_RAW_BASE}/nfqws-menu.sh"
 
 # Пути OpenWrt
@@ -3327,7 +3327,7 @@ NNM-Club (nnmclub.to)|https://nnmclub.to/
 NTC.party Форум (ntc.party)|https://ntc.party/
 OpenWrt Сайт (openwrt.org)|https://openwrt.org/
 OpenWrt Пакеты (downloads.openwrt.org)|https://downloads.openwrt.org/
-GitHub Raw (raw.githubusercontent)|https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/README.md
+GitHub Raw (raw.githubusercontent)|https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/README.md
 Google Play (play.google.com)|https://play.google.com/
 RuTube (rutube.ru)|https://rutube.ru/
 Filmix (filmix.my)|https://filmix.my/
@@ -3952,7 +3952,7 @@ EOF
       applied=1
     elif [ "$mode" = "wssize" ]; then
       mkdir -p /etc/nfqws2/lists
-      [ -s /etc/nfqws2/lists/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /etc/nfqws2/lists/ggc.list 2>/dev/null || : > /etc/nfqws2/lists/ggc.list
+      [ -s /etc/nfqws2/lists/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/ggc.list" /etc/nfqws2/lists/ggc.list 2>/dev/null || : > /etc/nfqws2/lists/ggc.list
       [ -f /etc/nfqws2/lists/ipset_exclude.list ] || : > /etc/nfqws2/lists/ipset_exclude.list
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
       cat >> "$n2_conf" <<'EOF'
@@ -4128,7 +4128,7 @@ EOF
         fi
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=-d50 --out-range=-d50 --lua-desync=circular:fails=1:time=300:retrans=3:nld=2 --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:repeats=2:tcp_md5:tcp_seq=-10000:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:strategy=1 --lua-desync=multidisorder:pos=1,midsld:tcp_md5:tcp_seq=-10000:strategy=1 --lua-desync=multidisorder:pos=midsld,midsld+2:seqovl=1:tcp_md5:strategy=2 --lua-desync=multisplit:pos=1,midsld:seqovl=1:strategy=3 --lua-desync=multidisorder:pos=1,host+2,sld+2,sniext+1,sniext+2:seqovl=1:strategy=4 --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=${z2_blob}:ip_autottl=-1,3-12:ip6_autottl=-1,3-12:tls_mod=rnd,rndsni,padencap --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "wssize" ]; then
-        [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
+        [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
         uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" 2>/dev/null || true
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
@@ -7094,13 +7094,13 @@ menu_github_mirrors() {
         info "Проверка доступности GitHub и зеркал..."
         local tu code
         for tu in \
-          "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/tls-watchdog.lua" \
-          "https://api.github.com/repos/rock12/nfqws-menu-openwrt/commits/main" \
-          "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
-          "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
-          "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
-          "https://testingcf.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@main/tls-watchdog.lua" \
-          "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/main/tls-watchdog.lua"
+          "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/tls-watchdog.lua" \
+          "https://api.github.com/repos/rock12/nfqws-menu-openwrt/commits/openwrt-reliability" \
+          "https://cdn.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/tls-watchdog.lua" \
+          "https://gcore.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/tls-watchdog.lua" \
+          "https://fastly.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/tls-watchdog.lua" \
+          "https://testingcf.jsdelivr.net/gh/rock12/nfqws-menu-openwrt@openwrt-reliability/tls-watchdog.lua" \
+          "https://ghproxy.net/https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/tls-watchdog.lua"
         do
           code=$(curl -sI -o /dev/null -w '%{http_code}' --connect-timeout 3 --max-time 5 "$tu" 2>/dev/null || echo "000")
           if [ "$code" = "200" ] || [ "$code" = "301" ] || [ "$code" = "302" ]; then
