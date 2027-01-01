@@ -1,0 +1,12 @@
+rndnaame/nfqws-menu commits/main 11abadc0cadc8a70aabbe01bfc6dd95c180c7e8b
+Flowseal/zapret-discord-youtube commits/main fa154614d65b663928d8d83d5349fa538ede7713
+Slava-Shchipunov/awg-openwrt commits/master 7125b719f73e34e45432a6c4fa34f28eec35a05c
+Dushnilin/zapret2-openwrt releases/latest v1.0.9
+vernette/warpscout releases/latest v0.19.0
+Runnin4ik/dpi-detector releases/latest v4.2.4
+nfqws/nfqws-keenetic releases/latest v2.11.4
+nfqws/nfqws2-keenetic releases/latest v1.6.5
+nfqws/nfqws-keenetic-web releases/latest v3.1.5
+valnesfjord/tg-ws-proxy-rs releases/latest v2.9.1
+d0mhate/-tg-ws-proxy-Manager-go releases/latest v1.4.1
+spatiumstas/tg-ws-proxy-go releases/latest 0.14

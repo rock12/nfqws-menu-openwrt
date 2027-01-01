@@ -2,11 +2,13 @@
 
 Порт интерактивного меню [rndnaame/nfqws-menu](https://github.com/rndnaame/nfqws-menu) под **OpenWrt** в одном автономном скрипте `nfqws-menu.sh` (поддерживаются `opkg` для OpenWrt ≤ 24.10 и `apk` для OpenWrt 25.xx / Snapshot).
 
+Изменения и ограничения 1.0.77 описаны в [CHANGELOG.md](CHANGELOG.md).
+
 ## Возможности
 
 ### Установка и система (`1..4`)
 - **`1. Установка NFQWS / NFQWS2 / Web / DoH`** — установка и управление `nfqws-keenetic` (v1), `nfqws2-keenetic` (v2), `nfqws-keenetic-web` (порт `:90`) и `https-dns-proxy` (DNS over HTTPS с 14 пресетами из `Zapret-Manager`)
-- **`2. zapret2 + LuCI и стратегии Flowseal`** — установка и управление [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с ключом `zapret2-dushnilin.pub` и `.ipk`) со взаимным исключением с `nfqws*-keenetic`:
+- **`2. zapret2 + LuCI и стратегии Flowseal`** — установка и управление [Dushnilin/zapret2-openwrt](https://github.com/Dushnilin/zapret2-openwrt) (`.apk` с обязательной проверкой подписи и `.ipk`) со взаимным исключением с `nfqws*-keenetic`:
   - Загрузка `blobs`, `lua` и списков из [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) с маппингом на файлы LuCI:
     - `list-google.txt` → `zapret-hosts-google.txt` (*Google hostname entries*)
     - `list-general.txt` → `zapret-hosts-user.txt` (*User hostname entries*)
@@ -21,7 +23,7 @@
     - `<HOSTLIST>` / `<HOSTLIST_NOAUTO>`: обход TCP `80,443` (`stun_fake` + `tls_max`), QUIC (`quic_google`), порты `2053,2083,2087,2096,8443` (`tls_google` + `seqovl=681`) и Discord Voice/STUN (`19294-19344,50000-50100`, `discord_udp`)
   - Встроенный **редактор списков (`2 → 7`)**: поиск, добавление, удаление, просмотр целиком / через `less` и редактирование в **`nano`** (с автоустановкой)
   - Быстрый доступ к **`https-dns-proxy` (`2 → 8`)** и **`Fix YouTube` (`2 → 9`)**
-- **`3. Fix подписи apk (OpenWrt 25.xx)`** — загрузка публичных ключей репозиториев, обёртка CLI в `/etc/profile` и патч LuCI `package-manager-call`, чтобы не вводить `--allow-untrusted` при каждой установке сторонних пакетов (с откатом)
+- **`3. Ключи apk (OpenWrt 25.xx)`** — проверка SHA-256 трёх ключей NFQWS, обновление и удаление старой обёртки из /etc/profile по подтверждению. LuCI автоматически не изменяется.
 - **`4. Зеркала OpenWrt (opkg / apk)`** — переключение официальных фидов (`distfeeds`) на зеркала (`downloads.openwrt.org`, `mirror.ps.kz`, `ftp.gwdg.de`, `TUNA`, `Aliyun`, `BFSU`, `SJTU` или свой URL) с бэкапом и проверкой индекса
 
 ### Стратегии, списки и YouTube (`5..12`)
@@ -114,7 +116,7 @@ menu              # интерактивное меню
 menu 1            # установка nfqws / nfqws2 / web / https-dns-proxy
 menu 2            # меню zapret2 + LuCI и Flowseal (алиас: menu z2 / zapret2)
 menu z2-auto      # автонастройка zapret2 (4K YouTube + Discord + сайты)
-menu 3            # fix подписи apk для OpenWrt 25.xx (алиас: menu apk-fix)
+menu 3            # ключи apk для OpenWrt 25.xx (алиас: menu apk-fix)
 menu 4            # смена зеркал OpenWrt (алиас: menu mirrors)
 menu 5            # выбор стратегии nfqws / nfqws2 (алиас: menu strategy)
 menu 6            # Fix YouTube: GGC / QUIC / Circular / WSSize / Без fake (алиас: menu yt / youtube)

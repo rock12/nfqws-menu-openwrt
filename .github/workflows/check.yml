@@ -1,0 +1,28 @@
+name: OpenWrt checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * *'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y busybox lua5.1 shellcheck
+      - run: |
+          sha256sum -c SHA256SUMS
+          busybox ash -n nfqws-menu.sh
+          busybox ash tests/check.sh
+          bash tests/check.sh
+          shellcheck -s sh -S error tests/check.sh
+          for file in *.lua; do luac5.1 -p "$file"; done
+  upstream:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/upstreams.sh >> "$GITHUB_STEP_SUMMARY"

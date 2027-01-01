@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.76-openwrt
+# Версия: 1.0.77-openwrt
 
-SCRIPT_VERSION="1.0.76-openwrt"
+SCRIPT_VERSION="1.0.77-openwrt"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
 RAW_BASE="https://raw.githubusercontent.com/${REPO}/${BRANCH}"
@@ -256,18 +256,53 @@ detect_pkg_mgr() {
 }
 detect_pkg_mgr
 
-opkg_kill_others() {
-  [ "$PKG_MGR" = "opkg" ] || return 0
-  local pids p
-  pids=$(pidof opkg 2>/dev/null || true)
-  if [ -n "$pids" ]; then
-    warn "Останавливаем сторонний процесс opkg: $pids"
-    for p in $pids; do
-      kill "$p" 2>/dev/null || true
-    done
+# Never remove the package manager's lock or interrupt LuCI.
+opkg_wait() {
+  local left=30
+  while pidof opkg >/dev/null 2>&1; do
+    [ "$left" -gt 0 ] || { error "opkg занят. Повторите позже."; return 1; }
     sleep 1
+    left=$((left - 1))
+  done
+}
+
+remove_installed() {
+  local p
+  for p in "$@"; do
+    pkg_is_installed "$p" || continue
+    pkg_remove "$p" && ! pkg_is_installed "$p" || {
+      error "Не удалось удалить $p. Проверьте состояние пакетов."
+      return 1
+    }
+  done
+}
+
+atomic_copy() {
+  local src="$1" dst="$2" mode="$3" tmp
+  [ -f "$src" ] && [ ! -L "$dst" ] && [ ! -d "$dst" ] || return 1
+  tmp=$(mktemp "$dst.new.XXXXXX") || return 1
+  if cat "$src" > "$tmp" && chmod "$mode" "$tmp" && mv -f "$tmp" "$dst"; then
+    return 0
   fi
-  rm -f /var/lock/opkg.lock /tmp/opkg.lock 2>/dev/null || true
+  rm -f "$tmp"
+  return 1
+}
+
+# One pin per upstream public key. Update only after checking rotation.
+fetch_key() {
+  local url="$1" dest="$2" sum tmp="$MENU_TMPDIR/key.download"
+  case "${url##*/}" in
+    nfqws-keenetic.pem) sum=8635712c73c59ff2cbf4cd986fc9e645ee01bffd35f228d13381cb48ca666c15 ;;
+    nfqws-keenetic.pub) sum=a22ecde53a5e0438f389942065a79f2308c67a8526343b87fc90f863fba8dc70 ;;
+    nfqws2-keenetic.pem) sum=4af57e5d215f4094388c1d98ca4cd0403d4dff410b7c20f1f8dce03efd9ea149 ;;
+    nfqws2-keenetic.pub) sum=08a041a7e002244182bb6a8c907061819bc520d997a91037555e3fc6337cbd18 ;;
+    nfqws-keenetic-web.pem) sum=05bedbce1d4e83e69373e541ef277edb889f9c88ffbaf2b259ffe974df0cd2ba ;;
+    nfqws-keenetic-web.pub) sum=5a288557db27e113574613fdb35f6fcf574b535ff3aa588a0e959acf63b2214d ;;
+    tg-ws-proxy.pem) sum=b1b8effc68227de75179c8e00b28057887c5a0944fd732d227cb3ffcec5f33ab ;;
+    *) return 1 ;;
+  esac
+  download_file "$url" "$tmp" && [ "$(file_sha256 "$tmp")" = "$sum" ] &&
+    atomic_copy "$tmp" "$dest" 644 || { error "Ошибка проверки или записи ключа $url"; return 1; }
 }
 
 pkg_is_installed() {
@@ -310,11 +345,11 @@ pkg_version() {
 pkg_update() {
   case "$PKG_MGR" in
     opkg)
-      opkg_kill_others
+      opkg_wait || return 1
       opkg update
       ;;
     apk)
-      apk update || apk update --allow-untrusted
+      apk update
       ;;
     *)
       error "Пакетный менеджер (opkg/apk) не найден."
@@ -326,11 +361,11 @@ pkg_update() {
 pkg_install() {
   case "$PKG_MGR" in
     opkg)
-      opkg_kill_others
+      opkg_wait || return 1
       opkg install "$@"
       ;;
     apk)
-      apk --update-cache add "$@" || apk --update-cache add --allow-untrusted "$@"
+      apk --update-cache add "$@"
       ;;
     *)
       return 1
@@ -341,7 +376,7 @@ pkg_install() {
 pkg_remove() {
   case "$PKG_MGR" in
     opkg)
-      opkg_kill_others
+      opkg_wait || return 1
       opkg remove "$@"
       ;;
     apk)
@@ -730,9 +765,10 @@ nfqws_blobs_dir() {
 
 service_restart() {
   local init_script="$1"
-  if [ -x "$init_script" ]; then
-    "$init_script" restart >/dev/null 2>&1 || "$init_script" start >/dev/null 2>&1 || true
-  fi
+  [ -x "$init_script" ] && "$init_script" restart || {
+    error "Не удалось перезапустить $init_script"
+    return 1
+  }
 }
 
 nfqws_service_running() {
@@ -786,14 +822,18 @@ backup_file() {
       prefix="${f}.bak."
       ;;
   esac
-  b="${prefix}$(date +%Y%m%d%H%M%S)"
-  if cp -f "$f" "$b"; then
+  b=$(mktemp "${prefix}$(date +%Y%m%d%H%M%S).XXXXXX") || return 1
+  if cat "$f" > "$b"; then
     info "Бэкап: $b"
     # Оставляем не более 5 последних бэкапов
     for old in $(ls -1t "${prefix}"* 2>/dev/null); do
       i=$((i + 1))
       [ "$i" -gt 5 ] && rm -f "$old" 2>/dev/null || true
     done
+  else
+    rm -f "$b"
+    error "Не удалось сохранить $f"
+    return 1
   fi
 }
 
@@ -801,15 +841,8 @@ backup_file() {
 # 1. Установка NFQWS / NFQWS2 / Web на OpenWrt (opkg и apk)
 # ---------------------------------------------------------------------------
 install_deps() {
-  info "Установка зависимостей (ca-certificates, wget-ssl, curl)..."
-  pkg_update || true
-  if [ "$PKG_MGR" = "opkg" ]; then
-    pkg_remove wget-nossl 2>/dev/null || true
-    pkg_install ca-certificates wget-ssl curl 2>/dev/null || true
-  elif [ "$PKG_MGR" = "apk" ]; then
-    pkg_remove wget-nossl 2>/dev/null || true
-    pkg_install ca-certificates wget-ssl curl 2>/dev/null || true
-  fi
+  pkg_update || return 1
+  pkg_install ca-certificates curl || return 1
 }
 
 setup_nfqws_openwrt_repo() {
@@ -824,8 +857,8 @@ setup_nfqws_openwrt_repo() {
   if [ "$PKG_MGR" = "opkg" ]; then
     local pub_tmp="${MENU_TMPDIR}/${pkg}.pub"
     info "Добавление ключа и репозитория opkg для ${pkg}..."
-    if ! download_file "${base_url}/${pkg}.pub" "$pub_tmp"; then
-      if [ -n "$mirror_url" ] && download_file "${mirror_url}/${pkg}.pub" "$pub_tmp"; then
+    if ! fetch_key "${base_url}/${pkg}.pub" "$pub_tmp"; then
+      if [ -n "$mirror_url" ] && fetch_key "${mirror_url}/${pkg}.pub" "$pub_tmp"; then
         base_url="$mirror_url"
         info "Используется зеркало: ${base_url}"
       else
@@ -840,26 +873,26 @@ setup_nfqws_openwrt_repo() {
       fp=$(usign -F -p "$pub_tmp" 2>/dev/null | head -1 | tr -dc '0-9a-fA-F')
       if [ -n "$fp" ]; then
         mkdir -p /etc/opkg/keys
-        cp -f "$pub_tmp" "/etc/opkg/keys/${fp}"
+        atomic_copy "$pub_tmp" "/etc/opkg/keys/$fp" 644 || return 1
       else
         rm -f "$pub_tmp" 2>/dev/null || true
         error "Не удалось вычислить fingerprint ключа через usign"
         return 1
       fi
     else
-      warn "opkg-key и usign не найдены — пробуем скопировать ключ в /etc/opkg/keys/"
-      mkdir -p /etc/opkg/keys
-      cp -f "$pub_tmp" "/etc/opkg/keys/${pkg}.pub"
+      error "Для импорта ключа нужен opkg-key или usign."
+      return 1
     fi
     rm -f "$pub_tmp" 2>/dev/null || true
     mkdir -p /etc/opkg
-    echo "src/gz ${pkg} ${base_url}" > "/etc/opkg/${pkg}.conf"
+    echo "src/gz $pkg $base_url" > "$MENU_TMPDIR/feed" &&
+      atomic_copy "$MENU_TMPDIR/feed" "/etc/opkg/$pkg.conf" 644 || return 1
     pkg_update || return 1
   elif [ "$PKG_MGR" = "apk" ]; then
     info "Добавление ключа и репозитория apk для ${pkg}..."
     mkdir -p /etc/apk/keys /etc/apk/repositories.d
-    if ! download_file "${base_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
-      if [ -n "$mirror_url" ] && download_file "${mirror_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
+    if ! fetch_key "${base_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
+      if [ -n "$mirror_url" ] && fetch_key "${mirror_url}/${pkg}.pem" "/etc/apk/keys/${pkg}.pem"; then
         base_url="$mirror_url"
         info "Используется зеркало: ${base_url}"
       else
@@ -867,7 +900,8 @@ setup_nfqws_openwrt_repo() {
         return 1
       fi
     fi
-    echo "${base_url}/packages.adb" > "/etc/apk/repositories.d/${pkg}.list"
+    echo "$base_url/packages.adb" > "$MENU_TMPDIR/feed" &&
+      atomic_copy "$MENU_TMPDIR/feed" "/etc/apk/repositories.d/$pkg.list" 644 || return 1
     pkg_update || return 1
   else
     error "Неподдерживаемый пакетный менеджер: $PKG_MGR"
@@ -882,100 +916,63 @@ ask_web_install() {
   fi
 }
 
-install_nfqws1() {
-  check_free_space_kb 2048 || return 1
-  info "Установка nfqws-keenetic (v1) для OpenWrt..."
-  if [ -d /opt/zapret2 ] || pkg_is_installed "zapret2"; then
-    warn "Обнаружен zapret2-openwrt. Он конфликтует с nfqws-keenetic."
-    if confirm_no "Остановить и удалить zapret2-openwrt перед установкой?"; then
-      /etc/init.d/zapret2 stop 2>/dev/null || true
-      /etc/init.d/zapret2 disable 2>/dev/null || true
-      pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
-      rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
-    else
-      warn "Установка отменена."
-      return 1
-    fi
-  fi
-  if pkg_is_installed "nfqws2-keenetic"; then
-    warn "Обнаружен nfqws2-keenetic. Пакеты конфликтуют."
-    if confirm_no "Удалить nfqws2-keenetic (и веб-интерфейс) перед установкой nfqws-keenetic?"; then
-      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
-      pkg_remove nfqws-keenetic-web nfqws2-keenetic 2>/dev/null || true
-    else
-      warn "Установка отменена."
-      return 1
-    fi
-  fi
-  install_deps
-  setup_nfqws_openwrt_repo "nfqws-keenetic" || return 1
-  if pkg_install nfqws-keenetic; then
-    if pkg_is_installed "nfqws-keenetic"; then
-      /etc/init.d/nfqws-keenetic enable 2>/dev/null || true
-      /etc/init.d/nfqws-keenetic restart 2>/dev/null || true
-      info "nfqws-keenetic установлен и запущен."
-      ask_web_install
-    else
-      error "Пакет nfqws-keenetic не найден после установки."
-      return 1
-    fi
-  else
-    error "Ошибка установки nfqws-keenetic."
-    return 1
-  fi
+# Stage the target before removing a conflicting package.
+stage_feed_package() {
+  local name="$1" dir="$MENU_TMPDIR/feed-$1" ext
+  mkdir -p "$dir" || return 1
+  case "$PKG_MGR" in
+    opkg) ext=ipk; opkg_wait && (cd "$dir" && opkg download "$name") || return 1 ;;
+    apk) ext=apk; (cd "$dir" && apk fetch "$name") || return 1 ;;
+    *) return 1 ;;
+  esac
+  set -- "$dir"/"$name"[-_]*."$ext"
+  [ "$#" = 1 ] && [ -s "$1" ] || return 1
+  staged_pkg="$1"
+  [ "$PKG_MGR" != apk ] || apk verify "$staged_pkg"
 }
 
-install_nfqws2() {
-  check_free_space_kb 3072 || return 1
-  info "Установка nfqws2-keenetic (v2) для OpenWrt..."
-  if [ -d /opt/zapret2 ] || pkg_is_installed "zapret2"; then
-    warn "Обнаружен zapret2-openwrt. Он конфликтует с nfqws2-keenetic."
-    if confirm_no "Остановить и удалить zapret2-openwrt перед установкой?"; then
-      /etc/init.d/zapret2 stop 2>/dev/null || true
-      /etc/init.d/zapret2 disable 2>/dev/null || true
-      pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
-      rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
-    else
-      warn "Установка отменена."
-      return 1
-    fi
-  fi
-  if pkg_is_installed "nfqws-keenetic"; then
-    warn "Обнаружен nfqws-keenetic. Пакеты конфликтуют."
-    if confirm_no "Удалить nfqws-keenetic (и веб-интерфейс) перед установкой nfqws2-keenetic?"; then
-      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
-      pkg_remove nfqws-keenetic-web nfqws-keenetic 2>/dev/null || true
-    else
-      warn "Установка отменена."
-      return 1
-    fi
-  fi
-  install_deps
-  setup_nfqws_openwrt_repo "nfqws2-keenetic" || return 1
-  if pkg_install nfqws2-keenetic; then
-    if pkg_is_installed "nfqws2-keenetic"; then
-      /etc/init.d/nfqws2-keenetic enable 2>/dev/null || true
-      /etc/init.d/nfqws2-keenetic restart 2>/dev/null || true
-      info "nfqws2-keenetic установлен и запущен."
-      ask_web_install
-    else
-      error "Пакет nfqws2-keenetic не найден после установки."
-      return 1
-    fi
-  else
-    error "Ошибка установки nfqws2-keenetic."
-    return 1
-  fi
+switch_remove() {
+  local p found=""
+  for p in "$@"; do
+    if pkg_is_installed "$p"; then found="$found $p"; fi
+  done
+  [ -n "$found" ] || return 0
+  warn "Будут удалены:$found. Бэкап сохранит настройки, но не пакеты. Для возврата может потребоваться переустановка."
+  confirm_no "Создать бэкап и продолжить?" || return 1
+  menu_backup_all || return 1
+  remove_installed "$@"
 }
 
+install_nfqws_package() {
+  local target="$1" other="$2" staged_pkg=""
+  check_free_space_kb 4096 || return 1
+  install_deps && setup_nfqws_openwrt_repo "$target" || return 1
+  if pkg_is_installed "$other" || pkg_is_installed zapret2; then
+    stage_feed_package "$target" || { error "Не удалось подготовить $target. Старые пакеты сохранены."; return 1; }
+    switch_remove luci-app-zapret2 zapret2 nfqws-keenetic-web "$other" || return 1
+    if [ "$PKG_MGR" = apk ]; then
+      apk add "$staged_pkg" || return 1
+    else
+      opkg_wait && opkg install "$staged_pkg" || return 1
+    fi
+  else
+    pkg_install "$target" || return 1
+  fi
+  pkg_is_installed "$target" && "/etc/init.d/$target" enable &&
+    service_restart "/etc/init.d/$target" || { error "Проверьте установку $target."; return 1; }
+  info "$target установлен, команда перезапуска выполнена."
+  ask_web_install
+}
+
+install_nfqws1() { install_nfqws_package nfqws-keenetic nfqws2-keenetic; }
+install_nfqws2() { install_nfqws_package nfqws2-keenetic nfqws-keenetic; }
 install_web() {
   check_free_space_kb 4096 || return 1
   info "Установка nfqws-keenetic-web для OpenWrt..."
-  install_deps
+  install_deps || return 1
   setup_nfqws_openwrt_repo "nfqws-keenetic-web" || return 1
   if pkg_install nfqws-keenetic-web; then
-    /etc/init.d/nfqws-keenetic-web enable 2>/dev/null || true
-    /etc/init.d/nfqws-keenetic-web restart 2>/dev/null || true
+    /etc/init.d/nfqws-keenetic-web enable && service_restart /etc/init.d/nfqws-keenetic-web || return 1
     local lan_ip
     lan_ip=$(uci get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
     [ -z "$lan_ip" ] && lan_ip="<IP-роутера>"
@@ -1166,7 +1163,87 @@ menu_doh_proxy() {
 # ---------------------------------------------------------------------------
 # 1.5. zapret2 + LuCI (Dushnilin/zapret2-openwrt)
 # ---------------------------------------------------------------------------
-ZAPRET2_REL_BASE="https://github.com/Dushnilin/zapret2-openwrt/releases/latest/download"
+ZAPRET2_REL_BASE="https://github.com/Dushnilin/zapret2-openwrt/releases/download/v1.0.9"
+verify_z2_asset() {
+  local sum
+  sum=$(awk -v name="$1" '$2==name {print $1; exit}' <<'Z2_SUMS'
+7786883c083f9a500a1af83baab3329ae898225478edbedb377aa4b8a04e168a luci-app-zapret2.apk
+655c1f775b3e094f82a60e916d1fdd4c00aa5afc88bff4f635648bfe9a451bd1 luci-app-zapret2.ipk
+57ce6f61dee49dca80bb479466acc7b38239c2b16bc451b137a6b90abb60a9af zapret2_aarch64_cortex-a53.apk
+1f9409bac4ab4975c03d0e16f2abe1439c574a8f732c98eb8f2833e26114c4ee zapret2_aarch64_cortex-a53.ipk
+fb2ee32ac73db366b48c1772476aa34ba70b54e2b28da3cf3f521deb1c340ea8 zapret2_aarch64_cortex-a72.apk
+6a22dbe18ae6ab6ad61bc7f8b5284e0de371caf4f55e2dc9dd1124900a8552eb zapret2_aarch64_cortex-a72.ipk
+e671a2ca17def6d72493b56c2a73c618aef3965b46f91cf89962149761f384c0 zapret2_aarch64_cortex-a76.apk
+0a9fb70e1937956f656e487a55f3db7979205d442643e78f0a227330054d88ac zapret2_aarch64_cortex-a76.ipk
+9d5db973c28ca1959cfe800e7105b9a8c1434bd83bd5ddfdcdd2c69a5bf654a6 zapret2_aarch64_generic.apk
+064998b171a63527202db0c8ae95295c2cc5b9befa1f15a59d6f66016e3ee48e zapret2_aarch64_generic.ipk
+22d5c6086f35d28bc302e030c7fcc55c856edfe704496aa9c03e7cdd302fee17 zapret2_arm_arm1176jzf-s_vfp.apk
+75b67bc55d46b950e0da3cca3725fa191e9c0c1ca9a1f4b6434ac538eb3276da zapret2_arm_arm1176jzf-s_vfp.ipk
+d89db95c2b85ddc42755df8475a794d53a1d26f7de9b31fb9ee0db257db1d194 zapret2_arm_arm926ej-s.apk
+9bdbaf5b517ff7dc27e1b3f5228a7ae4b369ea2ea44405d2db38c8310a6466da zapret2_arm_arm926ej-s.ipk
+c9c255cd5518ed6da59e4ba71110217d2203873949b569987682b6a0b3d3cd39 zapret2_arm_cortex-a15_neon-vfpv4.apk
+8ee93fe479ed44085444a887722c46ed52a3b11a7c519e660a2da5546ef510af zapret2_arm_cortex-a15_neon-vfpv4.ipk
+00829744756b830daf09fec17803de9278c150242b2e4848c6e4ddbdccd2f614 zapret2_arm_cortex-a5.apk
+14fbcd9715f3fc6940e71b741f5ce958653a4ba8214c36fb2fa082c41011c892 zapret2_arm_cortex-a5.ipk
+21d90f56aecb59cff341d69a38274c5cb46b1a1c57ecc11823231bebcc6c87a0 zapret2_arm_cortex-a5_vfpv4.apk
+d9451677c23fa9fdd663f2962bfef32fe1ba2d27c55326649167317a541278ac zapret2_arm_cortex-a5_vfpv4.ipk
+58643f098ed97835280958dfc5bc5b3b2b30ab0fd2780ee4327f1f02e54216cc zapret2_arm_cortex-a7.apk
+357c9db3b804d03ae7c92d69f398cfe567b82e9684bee4f18e899f260eef4872 zapret2_arm_cortex-a7.ipk
+acfe38ab1b43a54214eebfbc49c0e3ea5c83fbf9bd50cd8f28121dc3bbffc34a zapret2_arm_cortex-a7_neon-vfpv4.apk
+4f95a59aa8eda26bab95642c71d5824ccdb03f1cdfd28efa12e86b2e2781efde zapret2_arm_cortex-a7_neon-vfpv4.ipk
+6c24bfe0775dce2b4457926afdc4f632a25cd4bb36153732a8732df1fad9e7a2 zapret2_arm_cortex-a7_vfpv4.apk
+eb5e93d5aac1b851dc49b76ca89c73fa04bb018fd5a6a2e7e25843ae05df9e4c zapret2_arm_cortex-a7_vfpv4.ipk
+9c45a7a467af68c8909d405a24f67a9a97ebbdf9ee46303c4c399edbea009ccc zapret2_arm_cortex-a8.apk
+80328ae509057f3f45be6ef1f9b1e58cde1d165bf994d3b4daa19bc77a0c821d zapret2_arm_cortex-a8.ipk
+f161edf165cbad5414b6c0dad5732dbcc677b0d12d0e78ebed229ba2bdfce7a9 zapret2_arm_cortex-a8_vfpv3.apk
+1588dd8bed66b39ef531534eb69d1a5a4b61bb16f38770721134f338504e1108 zapret2_arm_cortex-a8_vfpv3.ipk
+30969d62c40e366cc15408b788f409f648eae7a81c7b36c8948512ea9b4fa662 zapret2_arm_cortex-a9.apk
+7e97e70d8477e17326e8bed11eaa83b6ad99bdadbf74113ccb35c4e31ba3315b zapret2_arm_cortex-a9.ipk
+1610f218c479fd15e0c09927c49f1d66d0e9b0f521df2f3abeb5bf36d7abed4d zapret2_arm_cortex-a9_neon.apk
+90e3363c69142e97c3518fb445fd8b49fc0603d421158be7c038cae7b80c1642 zapret2_arm_cortex-a9_neon.ipk
+a580686bf328ca3173b48d8dadc3f37d564fcf705fb0772a1442f8c19ae7773c zapret2_arm_cortex-a9_vfpv3-d16.apk
+c29a4b1a9cb9d51c95923fe053e9085d1bfd1be577bced979ab858fda295d721 zapret2_arm_cortex-a9_vfpv3-d16.ipk
+8102ba7bbe7a3f6879ee2aa03db7c69b77cefdf89e8b13f7cb7e29cee7b1b4c0 zapret2_arm_fa526.apk
+3dc26113610b9453997c85be0302ec4e679c184e399247faf4673ef721154787 zapret2_arm_fa526.ipk
+2892a92158b14e9226afd89d325b48ca3d1cc217abc4676ad4ba382c8a49dea4 zapret2_arm_mpcore.apk
+fe1e6b73f815b6382d8886a2f08d8daea038a48b98d507043983650deca8faf8 zapret2_arm_mpcore.ipk
+266c5c7a1ec8438ccb5b8495f24c9eb8246b0e56a847c5612ac51b7a7cadb6b7 zapret2_arm_xscale.apk
+434816e040e83eeb5ca478cf08e25fa9b0d6814eb1491df6efbf9072f964d4a1 zapret2_arm_xscale.ipk
+20c6297ddb865453aefcd49328c5e49d52a55d0140fe664dbd48bf8d18965165 zapret2_i386_pentium-mmx.apk
+44fa69f21c5cc211f445783d534f2e777e8002f7310a2689fb548ef4143602dd zapret2_i386_pentium-mmx.ipk
+2265233507d9d3fe1b5d590f47d67416530d7c17238a528c397b572070088f9f zapret2_i386_pentium4.apk
+6d1aef519e1461d058a475d11bf4df96acffef2830c6a7d6f5c45b304ca334a7 zapret2_i386_pentium4.ipk
+49de127f0d1a2227008a23e36ec2649c8a0175ded1e95186bad81b7cd0afbe2d zapret2_mips64_octeonplus.apk
+2d655dd4d2406bb27d1e55d5d72d073d17b05ed3d1675ba80eea6665b5a9fb27 zapret2_mips64_octeonplus.ipk
+49491efde322aba1827ee5c202faf268c9a5569fbfbd4b3292f58e99cf15dbb9 zapret2_mipsel_24kc.apk
+f8eb3827ffd631e72b1c8e870c28c39d8a27fcb362883b9af413ca5fce621297 zapret2_mipsel_24kc.ipk
+c4f8f4088324cc8be003bb2d0467fe40b439ff7725bd5007699de1c1747dc348 zapret2_mipsel_24kc_24kf.apk
+cf855cc5b90105051276caccc82b9c1e19d843a2ed33e1eaba5e0127be96382e zapret2_mipsel_24kc_24kf.ipk
+737408642728e2ed928284632d040ab0b2d4dab2872915ef5cc2f888523059ee zapret2_mipsel_74kc.apk
+637ce491ae85749a154f6b8c21e98a229a42a1aef3144edf43a276df8f989d54 zapret2_mipsel_74kc.ipk
+42ae9c18e27dc8058539f4047ca7d194258cf5b4e18e0c704d16c3e62833915c zapret2_mipsel_mips32.apk
+0e86222544ab7fd3d4c867fbfcb06486ebfd782e46ee535f4bd880a0a8c6eaa0 zapret2_mipsel_mips32.ipk
+7739010f4711fc80d5c13db05e1e69ddaf6bd27e91583f581dc0525ae6ca3ef3 zapret2_mips_24kc.apk
+5d96c22ed238f2e6242a877c3f85d72b569d66dedd1aed6498c534f93127dcbb zapret2_mips_24kc.ipk
+f6129f59ccfa9239a66fd71b0702b145803c33b8abe44616e4ae0c8853ba10c2 zapret2_mips_4kec.apk
+c06e5098fa32bdce92d1f894339c037ebb599dd5afe0577c28c8ffb1eb0f94a4 zapret2_mips_4kec.ipk
+45205832b389b1b538dac7927ae2f096e7ab94bbe58a71a95b2b546b8e81cba5 zapret2_mips_mips32.apk
+523d5bb2c0e0e6afdfd1148c6c949833c0bf17504c3233c7ed7d9b40e8e5ebdb zapret2_mips_mips32.ipk
+9f4d01099e35ebea7c9c39d0b9805184f55914d587ca0d8494bb31e1c849985e zapret2_powerpc_464fp.apk
+e6e0abc399c5bf75275d21d2e6b29126bb77db96ee64864a748cfddf470614ac zapret2_powerpc_464fp.ipk
+c6ec91ba950609ac69eb5b1df479f59b67f081cb4079367459d1b8dd50ce3722 zapret2_powerpc_8540.apk
+a4c02c7030eaaf650f72b718ed1236cbab66650c0c3231337edc6687aaa60f40 zapret2_powerpc_8540.ipk
+b5a142d2202118df08e78d5d93d2479adc7c433e65153ea566faec530240883d zapret2_riscv64_riscv64.apk
+4a03ed3b56fc984b2a669ad1dc0da3d8f5fbbc22f2b54f43f9d050dae7d970eb zapret2_riscv64_riscv64.ipk
+782e6c7bcce41cb400bdf39ac49dd4a8dffe5b14bc27358bb404a62eda94d3bd zapret2_x86_64.apk
+1d6376ce1e37e8d79a63b5bd26a6119c93a7ad22935392b6d2a6f2d0fbe58ad5 zapret2_x86_64.ipk
+7a504380b4a82341e234fd18c78c74f9e90feb61c7c83ef11702ad9ae30866a3 zapret2_x86_geode.apk
+13d884a7a5e0670a458b3746d64b68d9f9de0f9dd8bb0f77c7fb273499a70a63 zapret2_x86_geode.ipk
+Z2_SUMS
+  )
+  [ -n "$sum" ] && [ "$(file_sha256 "$2")" = "$sum" ] ||
+    { error "Не совпала контрольная сумма $1"; return 1; }
+}
 
 zapret2_is_installed() {
   pkg_is_installed "zapret2" || [ -x /etc/init.d/zapret2 ] || [ -d /opt/zapret2 ]
@@ -1186,44 +1263,24 @@ _zapret2_owrt_arch() {
 
 zapret2_install() {
   check_free_space_kb 6144 || return 1
-  if pkg_is_installed "nfqws-keenetic" || pkg_is_installed "nfqws2-keenetic"; then
-    warn "Обнаружен nfqws-keenetic / nfqws2-keenetic. Он конфликтует с zapret2."
-    if confirm_no "Удалить nfqws*-keenetic (и веб-интерфейс) перед установкой zapret2?"; then
-      /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
-      /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
-      /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
-      pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
-    else
-      warn "Установка zapret2 отменена."
-      return 1
-    fi
-  fi
-
-  local owrt_arch ext tmp_z2 tmp_luci key_ok=0
+  local owrt_arch ext tmp_z2 tmp_luci
   owrt_arch=$(_zapret2_owrt_arch)
   if [ -z "$owrt_arch" ]; then
     error "Не удалось определить архитектуру OpenWrt (OPENWRT_ARCH)."
     return 1
   fi
 
-  if [ "$PKG_MGR" = "apk" ]; then
-    ext="apk"
-    mkdir -p /etc/apk/keys
-    info "Загрузка публичного ключа zapret2-dushnilin.pub..."
-    if download_file "${ZAPRET2_REL_BASE}/zapret2-dushnilin.pub" "/etc/apk/keys/zapret2-dushnilin.pub"; then
-      key_ok=1
-    else
-      warn "Не удалось скачать ключ — установка будет с --allow-untrusted."
-    fi
-  else
-    ext="ipk"
-  fi
+  case "$PKG_MGR" in
+    apk) ext=apk ;;
+    opkg) ext=ipk ;;
+    *) error "Нет apk или opkg."; return 1 ;;
+  esac
 
   tmp_z2="${MENU_TMPDIR}/zapret2.${ext}"
   tmp_luci="${MENU_TMPDIR}/luci-app-zapret2.${ext}"
 
   info "Обновление индекса пакетов (${PKG_MGR})..."
-  pkg_update || true
+  pkg_update || return 1
 
   info "Скачивание zapret2_${owrt_arch}.${ext}..."
   if ! download_file "${ZAPRET2_REL_BASE}/zapret2_${owrt_arch}.${ext}" "$tmp_z2"; then
@@ -1237,20 +1294,22 @@ zapret2_install() {
     tmp_luci=""
   fi
 
-  info "Установка пакета zapret2..."
-  local rc=0
-  if [ "$PKG_MGR" = "apk" ]; then
-    if [ "$key_ok" -eq 1 ]; then
-      apk add "$tmp_z2" || apk add --allow-untrusted "$tmp_z2"
-      rc=$?
-    else
-      apk add --allow-untrusted "$tmp_z2"
-      rc=$?
-    fi
+  verify_z2_asset "zapret2_$owrt_arch.$ext" "$tmp_z2" || return 1
+  if [ -n "$tmp_luci" ]; then verify_z2_asset "luci-app-zapret2.$ext" "$tmp_luci" || return 1; fi
+  if [ "$PKG_MGR" = apk ]; then
+    apk verify "$tmp_z2" && { [ -z "$tmp_luci" ] || apk verify "$tmp_luci"; } || {
+      error "apk не подтвердил подпись. Проверьте ключ издателя zapret2. Старые пакеты сохранены."
+      return 1
+    }
   else
-    opkg_kill_others
-    opkg install "$tmp_z2"
-    rc=$?
+    opkg_wait || return 1
+  fi
+  switch_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic || return 1
+  local rc=0
+  if [ "$PKG_MGR" = apk ]; then
+    apk add "$tmp_z2" || rc=$?
+  else
+    opkg_wait && opkg install "$tmp_z2" || rc=$?
   fi
   rm -f "$tmp_z2" 2>/dev/null || true
 
@@ -1264,11 +1323,7 @@ zapret2_install() {
     info "Установка luci-app-zapret2..."
     local rc_luci=0
     if [ "$PKG_MGR" = "apk" ]; then
-      if [ "$key_ok" -eq 1 ]; then
-        apk add "$tmp_luci" || apk add --allow-untrusted "$tmp_luci" || rc_luci=$?
-      else
-        apk add --allow-untrusted "$tmp_luci" || rc_luci=$?
-      fi
+      apk add "$tmp_luci" || rc_luci=$?
     else
       opkg install "$tmp_luci" || rc_luci=$?
     fi
@@ -1276,22 +1331,14 @@ zapret2_install() {
     [ "$rc_luci" -ne 0 ] && warn "Не удалось установить luci-app-zapret2 (возможно, отсутствует LuCI) — сам zapret2 установлен."
   fi
 
-  if [ -x /etc/init.d/zapret2 ]; then
-    /etc/init.d/zapret2 enable 2>/dev/null || true
-    zapret2_apply_and_restart
-  fi
+  /etc/init.d/zapret2 enable && zapret2_apply_and_restart || return 1
   info "zapret2 установлен!"
 }
 
 zapret2_uninstall() {
   confirm_no "Удалить zapret2-openwrt и все его компоненты?" || return 0
   info "Остановка и удаление zapret2..."
-  /etc/init.d/zapret2 stop 2>/dev/null || true
-  /etc/init.d/zapret2 disable 2>/dev/null || true
-  killall -9 nfqws2 2>/dev/null || true
-  nft delete table inet zapret2 2>/dev/null || true
-  pkg_remove luci-app-zapret2 zapret2 2>/dev/null || true
-  rm -rf /opt/zapret2 /etc/init.d/zapret2 2>/dev/null || true
+  remove_installed luci-app-zapret2 zapret2 || return 1
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
   if confirm_no "Удалить также конфиг /etc/config/zapret2?"; then
     rm -f /etc/config/zapret2 2>/dev/null || true
@@ -1300,8 +1347,8 @@ zapret2_uninstall() {
 }
 
 zapret2_apply_and_restart() {
-  [ -x /opt/zapret2/sync_config.sh ] && /opt/zapret2/sync_config.sh >/dev/null 2>&1 || true
-  [ -x /etc/init.d/zapret2 ] && /etc/init.d/zapret2 restart >/dev/null 2>&1 || true
+  if [ -x /opt/zapret2/sync_config.sh ]; then /opt/zapret2/sync_config.sh || return 1; fi
+  service_restart /etc/init.d/zapret2
 }
 
 zapret2_apply_balanced_preset() {
@@ -1520,15 +1567,17 @@ zapret2_sync_flowseal_assets() {
   info "Загрузка Lua Flowseal → ${lua_dir}..."
   local lua_list="" f enc_f
   lua_list=$(fetch_url "${FLOWSEAL_API}/lua?ref=main" | grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]+\.lua"' | sed 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | sort -u)
-  [ -z "$lua_list" ] && lua_list=$(printf '%s\n' "blobs.lua" "zapret-lib.lua" "zapret-antidpi.lua" "zapret-auto.lua")
+  [ -z "$lua_list" ] && lua_list=$(printf '%s\n' blobs.lua zapret-lib.lua zapret-antidpi.lua)
   printf '%s\n' "$lua_list" | while IFS= read -r f; do
     [ -z "$f" ] && continue
+    case "$f" in quic-upgrade.lua|wssize-compensate.lua|wssize-retry.lua|tls-watchdog.lua|yt-cdn-observe.lua) continue ;; esac
     enc_f=$(_z2_url_encode_name "$f")
     download_file "${FLOWSEAL_RAW}/lua/${enc_f}" "${lua_dir}/${f}" && info "  lua/${f}" || warn "  пропуск lua/${f}"
   done
   local f2_lua
   for f2_lua in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua; do
-    if [ ! -s "${lua_dir}/${f2_lua}" ]; then
+    if [ ! -s "${lua_dir}/${f2_lua}" ] || [ "$f2_lua" = quic-upgrade.lua ]; then
+      backup_file "${lua_dir}/${f2_lua}" || return 1
       download_file "${OPENWRT_RAW_BASE}/${f2_lua}" "${lua_dir}/${f2_lua}" && chmod 0644 "${lua_dir}/${f2_lua}" && info "  lua/${f2_lua} (Flowseal 2.0)" || true
     fi
   done
@@ -1988,101 +2037,30 @@ zapret2_edit_lists() {
 }
 
 menu_apk_sig_fix() {
-  if [ "$PKG_MGR" != "apk" ]; then
-    warn "На этом роутере используется opkg (OpenWrt ≤ 24.10) — fix подписи apk нужен только для OpenWrt 25.xx (apk)."
-    pause
-    return 0
-  fi
-
-  local prof="/etc/profile" pmc="/usr/libexec/package-manager-call"
-  while :; do
-    local cli_st="${DIM}выключен${NC}" luci_st="${DIM}выключен${NC}"
-    grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && cli_st="${GREEN}включён${NC}"
-    if [ -f "$pmc" ]; then
-      grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null && luci_st="${GREEN}включён${NC}"
-    else
-      luci_st="${DIM}LuCI не найден${NC}"
+  local p prof=/etc/profile pmc=/usr/libexec/package-manager-call rc=0
+  [ "$PKG_MGR" = apk ] || { info "Для opkg используйте настройку репозитория при установке."; pause; return 0; }
+  if grep -q '^# BEGIN nfqws-menu apk-fix$' "$prof"; then
+    warn "Обнаружена старая обёртка apk, отключающая проверку доверия."
+    if confirm_no "Удалить только помеченный блок nfqws-menu из /etc/profile?"; then
+      awk '/^# BEGIN nfqws-menu apk-fix$/ {if (started++) exit 1; skip=1}
+           /^# END nfqws-menu apk-fix$/ {if (!skip) exit 1; skip=0; next}
+           !skip {print}
+           END {if (skip || started!=1) exit 1}' "$prof" > "$MENU_TMPDIR/profile" &&
+        backup_file "$prof" && atomic_copy "$MENU_TMPDIR/profile" "$prof" 644 || return 1
+      info "Откройте новую SSH-сессию для применения."
     fi
-
-    echo
-    printf '%s\n' "${BOLD}── Fix подписи apk (OpenWrt 25.xx) ──${NC}"
-    printf "  CLI (/etc/profile):              %s\n" "$cli_st"
-    printf "  LuCI (package-manager-call):     %s\n\n" "$luci_st"
-    echo "  1) Включить fix подписи apk (CLI + LuCI + ключи репозиториев)"
-    echo "  2) Выключить fix подписи apk (откат)"
-    echo "  0) ${LBL_BACK}"
-    read_menu "${LBL_PROMPT}" || return 0
-    case "$CHOICE" in
-      1)
-        mkdir -p /etc/apk/keys
-        info "Загрузка публичных ключей репозиториев в /etc/apk/keys/..."
-        local k_ok=0
-        download_file "https://nfqws.github.io/nfqws-keenetic/apk/nfqws-keenetic.pem" "/etc/apk/keys/nfqws-keenetic.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
-        download_file "https://nfqws.github.io/nfqws2-keenetic/apk/nfqws2-keenetic.pem" "/etc/apk/keys/nfqws2-keenetic.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
-        download_file "https://nfqws.github.io/nfqws-keenetic-web/apk/nfqws-keenetic-web.pem" "/etc/apk/keys/nfqws-keenetic-web.pem" 2>/dev/null && k_ok=$((k_ok + 1)) || true
-        download_file "${ZAPRET2_REL_BASE}/zapret2-dushnilin.pub" "/etc/apk/keys/zapret2-dushnilin.pub" 2>/dev/null && k_ok=$((k_ok + 1)) || true
-        info "Ключей в /etc/apk/keys/: загружено/обновлено ${k_ok}"
-
-        backup_file "$prof"
-        if grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && grep -q '# END nfqws-menu apk-fix' "$prof" 2>/dev/null; then
-          sed -i '/# BEGIN nfqws-menu apk-fix/,/# END nfqws-menu apk-fix/d' "$prof" 2>/dev/null || true
-        fi
-        _trim_trailing_blank_lines "$prof"
-        {
-          [ -s "$prof" ] && echo ""
-          cat <<'EOF'
-# BEGIN nfqws-menu apk-fix
-apk() {
-  case "$1" in
-    add|update|upgrade|fix|fetch)
-      local sub="$1"
-      shift
-      case " $* " in
-        *" --allow-untrusted "*) command apk "$sub" "$@" ;;
-        *) command apk "$sub" --allow-untrusted "$@" ;;
-      esac
-      ;;
-    *)
-      command apk "$@"
-      ;;
-  esac
-}
-# END nfqws-menu apk-fix
-EOF
-        } >> "$prof"
-        info "CLI-обёртка apk добавлена в ${prof} (применится в новых сессиях или после: . /etc/profile)."
-
-        if [ -f "$pmc" ]; then
-          if ! grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
-            backup_file "$pmc"
-            if grep -q 'action="add"' "$pmc" 2>/dev/null; then
-              sed -i 's/action="add"/action="add --allow-untrusted"/g' "$pmc" 2>/dev/null || true
-            else
-              sed -i -E 's/(^|[[:space:]])apk[[:space:]]+(add|update|upgrade)([[:space:]]|$)/\1apk \2 --allow-untrusted\3/g' "$pmc" 2>/dev/null || true
-            fi
-          fi
-          grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null && info "LuCI (${pmc}) пропатчен." || warn "Не удалось пропатчить ${pmc}."
-        fi
-        pause
-        ;;
-      2)
-        if grep -q '# BEGIN nfqws-menu apk-fix' "$prof" 2>/dev/null && grep -q '# END nfqws-menu apk-fix' "$prof" 2>/dev/null; then
-          backup_file "$prof"
-          sed -i '/# BEGIN nfqws-menu apk-fix/,/# END nfqws-menu apk-fix/d' "$prof" 2>/dev/null || true
-          _trim_trailing_blank_lines "$prof"
-          info "Блок apk-fix удалён из ${prof}."
-        fi
-        if [ -f "$pmc" ] && grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
-          backup_file "$pmc"
-          sed -i 's/ --allow-untrusted//g' "$pmc" 2>/dev/null || true
-          info "Патч LuCI (${pmc}) откачен."
-        fi
-        pause
-        ;;
-      0|00|"") return 0 ;;
-      *) warn "Неверный выбор."; pause ;;
-    esac
+  fi
+  if grep -q -- '--allow-untrusted' "$pmc" 2>/dev/null; then
+    warn "В LuCI найден --allow-untrusted. Сравните $pmc с оригиналом прошивки. Автоматически файл не меняется."
+  fi
+  confirm_no "Обновить три проверенных ключа NFQWS для apk?" || return 0
+  mkdir -p /etc/apk/keys || return 1
+  for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
+    fetch_key "https://nfqws.github.io/$p/openwrt/$p.pem" "/etc/apk/keys/$p.pem" || rc=1
   done
+  [ "$rc" = 0 ] && info "Ключи NFQWS обновлены."
+  pause
+  return "$rc"
 }
 
 menu_install_nfqws() {
@@ -2272,16 +2250,12 @@ sync_blobs_and_lua_for_conf() {
       fi
     fi
     info "Загрузка blob: $bname"
-    if download_file "${RAW_BASE}/strategies/blobs/${bname}" "$bpath"; then
-      if [ -n "$exp_sha" ]; then
-        cur_sha=$(file_sha256 "$bpath" 2>/dev/null || true)
-        if [ -n "$cur_sha" ] && [ "$cur_sha" != "$exp_sha" ]; then
-          error "Повреждён blob $bname (SHA256 не совпал), удалён."
-          rm -f "$bpath"
-        fi
-      fi
-    else
-      warn "Не удалось скачать blob: $bname"
+    local candidate="$MENU_TMPDIR/blob.new"
+    if ! download_file "$RAW_BASE/strategies/blobs/$bname" "$candidate" ||
+       [ -z "$exp_sha" ] || [ "$(file_sha256 "$candidate")" != "$exp_sha" ] ||
+       ! atomic_copy "$candidate" "$bpath" 644; then
+      error "Не удалось проверить или записать $bname."
+      return 1
     fi
   done
 
@@ -2293,7 +2267,7 @@ sync_blobs_and_lua_for_conf() {
       lname=$(basename "$lpath")
       if [ ! -s "$lpath" ]; then
         info "Загрузка Lua: $lname"
-        download_file "${RAW_BASE}/strategies/lua/${lname}" "$lpath" || warn "Не удалось скачать $lname"
+        download_file "$RAW_BASE/strategies/lua/$lname" "$lpath" || return 1
       fi
     done
   fi
@@ -2313,7 +2287,7 @@ sync_blobs_and_lua_for_conf() {
           info "Загрузка списка: $lfn"
           download_file "${RAW_BASE}/strategies/lists/${lfn}" "$lfp" 2>/dev/null || {
             warn "Не удалось скачать ${lfn}"
-            [ -f "$lfp" ] || : > "$lfp"
+            return 1
           }
         fi
         ;;
@@ -2410,27 +2384,33 @@ menu_strategies() {
   fi
 
   local tmp_conf="${MENU_TMPDIR}/${picked}"
-  info "Скачивание ${picked}..."
-  if ! download_file "${RAW_BASE}/strategies/nfqws${ver}/${picked}" "$tmp_conf"; then
-    error "Не удалось скачать стратегию ${picked}."
+  local cache="$STRAT_CACHE_DIR/nfqws$ver/$picked" expected got old="$MENU_TMPDIR/pre-strategy" existed=0
+  _safe_filename "$picked" >/dev/null || return 1
+  expected=$(awk -v path="strategies/nfqws$ver/$picked" '$2==path {print $1; exit}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null)
+  if ! download_file "$RAW_BASE/strategies/nfqws$ver/$picked" "$tmp_conf"; then
+    warn "Нет сети. Проверяю локальную копию."
+    cp "$cache" "$tmp_conf" || return 1
+  fi
+  got=$(file_sha256 "$tmp_conf")
+  if [ -z "$got" ] || [ "$got" != "$expected" ]; then
+    error "Стратегия не соответствует SHA256SUMS. Обновите кэш при наличии сети."
     return 1
   fi
+  mkdir -p "${cache%/*}" && atomic_copy "$tmp_conf" "$cache" 600 || warn "Кэш не записан."
+  tr -d '\r' < "$tmp_conf" > "$tmp_conf.lf" && mv -f "$tmp_conf.lf" "$tmp_conf" || return 1
+  adapt_conf_paths_openwrt "$tmp_conf" || return 1
+  fix_isp_interface "$tmp_conf" "$old_isp" || {
+    [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || return 1
+  }
 
-  # Нормализация CRLF -> LF и адаптация путей /opt/etc -> /etc
-  tr -d '\r' < "$tmp_conf" > "${tmp_conf}.lf"
-  mv -f "${tmp_conf}.lf" "$tmp_conf"
-  adapt_conf_paths_openwrt "$tmp_conf"
+  sh -n "$tmp_conf" && sync_blobs_and_lua_for_conf "$tmp_conf" "$ver" || return 1
+  if [ -f "$conf" ]; then
+    cp "$conf" "$old" && backup_file "$conf" || return 1
+    existed=1
+  fi
+  mkdir -p "$(dirname "$conf")" && atomic_copy "$tmp_conf" "$conf" 600 || return 1
 
-  # Сохраним в оффлайн-кэш
-  mkdir -p "${STRAT_CACHE_DIR}/nfqws${ver}"
-  cp -f "$tmp_conf" "${STRAT_CACHE_DIR}/nfqws${ver}/${picked}" 2>/dev/null || true
 
-  backup_file "$conf"
-  mkdir -p "$(dirname "$conf")"
-  cp -f "$tmp_conf" "$conf"
-  info "Стратегия ${picked} применена в $conf"
-
-  fix_isp_interface "$conf" "$old_isp"
 
   if [ "$had_rkn" -eq 1 ]; then
     local ldir rkn_p
@@ -2450,19 +2430,25 @@ menu_strategies() {
     fi
   fi
 
-  sync_blobs_and_lua_for_conf "$conf" "$ver"
-
-  if confirm_no "Обновить списки (user.list, exclude.list, ipset.list, ipset_exclude.list, google.list)?"; then
+  if confirm_no "Перезаписать списки, включая пользовательские user.list и exclude.list?"; then
     local ldir lst
     ldir=$(nfqws_lists_dir "$ver")
     for lst in user.list exclude.list ipset.list ipset_exclude.list google.list; do
-      backup_file "${ldir}/${lst}"
+      backup_file "${ldir}/${lst}" || continue
       download_file "${RAW_BASE}/strategies/lists/${lst}" "${ldir}/${lst}" && info "Обновлён ${lst}" || warn "Пропуск ${lst}"
     done
   fi
 
-  service_restart "$init_s"
-  info "Сервис перезапущен."
+  if ! sh -n "$conf" || ! service_restart "$init_s"; then
+    error "Ошибка применения. Возвращаю предыдущий конфиг."
+    if [ "$existed" = 1 ]; then
+      atomic_copy "$old" "$conf" 600 && service_restart "$init_s" || error "Проверьте сервис и резервную копию."
+    else
+      rm -f "$conf"
+    fi
+    return 1
+  fi
+  info "Стратегия $picked применена, команда перезапуска выполнена."
 }
 
 # ---------------------------------------------------------------------------
@@ -5961,6 +5947,10 @@ ws_do_install() {
 
   tgz="${MENU_TMPDIR}/warpscout.tar.gz"
   url="https://github.com/${WS_GITHUB_REPO}/releases/download/v${ver}/warpscout_${ver}_linux_${asset_arch}.tar.gz"
+  if [ -n "$tag" ] && ! printf '%s' "$json" | grep -Fq "\"$url\""; then
+    error "Для $ARCH нет файла в релизе $ver."
+    return 1
+  fi
   info "Скачивание: $url"
   if ! download_file "$url" "$tgz"; then
     rm -f "$tgz" 2>/dev/null || true
@@ -6386,7 +6376,7 @@ tg_gen_secret32() {
   elif command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 16
   else
-    date +%s | md5sum | awk '{print substr($1,1,32)}'
+    return 1
   fi
 }
 
@@ -6549,7 +6539,7 @@ tg_install_rs() {
   rm -rf "$tgz" "$ex" 2>/dev/null || true
   echo "$TG_RS_LATEST" > "$TG_VER_RS_FILE"
   if [ ! -f "$TG_INIT_RS" ]; then
-    sec=$(tg_gen_secret32)
+    sec=$(tg_gen_secret32) && printf '%s\n' "$sec" | grep -Eq '^[0-9a-f]{32}$' || return 1
     cat > "$TG_INIT_RS" <<EOF
 #!/bin/sh /etc/rc.common
 START=99
@@ -6599,14 +6589,21 @@ tg_install_mt() {
   pkg_update || true
   download_file "$url" "$pkg_tmp" || { error "Ошибка скачивания: $url"; return 1; }
   if [ "$PKG_MGR" = "apk" ]; then
-    apk add --allow-untrusted "$pkg_tmp" >/dev/null 2>&1 || { error "Ошибка установки apk."; return 1; }
+    mkdir -p /etc/apk/keys || return 1
+    fetch_key "https://github.com/spatiumstas/tg-ws-proxy-go/releases/download/${TG_MT_PIN}/tg-ws-proxy.pem" /etc/apk/keys/tg-ws-proxy.pem || return 1
+    apk add "$pkg_tmp" || { error "Ошибка установки apk."; return 1; }
   else
-    opkg_kill_others
+      opkg_wait || return 1
     opkg install "$pkg_tmp" >/dev/null 2>&1 || { error "Ошибка установки opkg."; return 1; }
   fi
   mkdir -p "$(dirname "$TG_SECRET_FILE")"
-  grep -q '^SECRET=.' "$TG_SECRET_FILE" 2>/dev/null || echo "SECRET=$(tg_gen_secret32)" > "$TG_SECRET_FILE"
-  rm -f /etc/tg-ws-proxy.conf /etc/tg-ws-proxy.conf-opkg
+  if ! grep -q '^SECRET=.' "$TG_SECRET_FILE" 2>/dev/null; then
+    local secret
+    secret=$(tg_gen_secret32) && printf '%s\n' "$secret" | grep -Eq '^[0-9a-f]{32}$' || { error "Нет источника случайных данных."; return 1; }
+    (umask 077; printf 'SECRET=%s\n' "$secret" > "$MENU_TMPDIR/secret") &&
+      atomic_copy "$MENU_TMPDIR/secret" "$TG_SECRET_FILE" 600 || return 1
+  fi
+  # Keep existing user settings and opkg migration files.
   /etc/init.d/tg-ws-proxy enable >/dev/null 2>&1 || true
   /etc/init.d/tg-ws-proxy restart >/dev/null 2>&1 || true
   sleep 1
@@ -6747,7 +6744,9 @@ dpi_install() {
     return 1
   fi
   info "Поиск последнего релиза Runnin4ik/dpi-detector..."
-  json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases?per_page=1" || echo "")
+  local endpoint=/latest
+  if confirm_no "Использовать экспериментальный канал (включая alpha)?"; then endpoint='?per_page=1'; fi
+  json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases$endpoint" || echo "")
   url=$(printf '%s' "$json" | grep -oE '"browser_download_url"[[:space:]]*:[[:space:]]*"[^"]+"' | sed 's/.*"browser_download_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/' | grep -E "linux[-_]${arch_s}$" | head -1)
   if [ -z "$url" ]; then
     json=$(fetch_url "https://api.github.com/repos/Runnin4ik/dpi-detector/releases/latest" || echo "")
@@ -6755,8 +6754,8 @@ dpi_install() {
   fi
   tag=$(printf '%s' "$json" | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"' | head -1 | sed 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/')
   if [ -z "$url" ]; then
-    tag="${tag:-$DPI_PIN_VER}"
-    url="https://github.com/Runnin4ik/dpi-detector/releases/download/${tag}/dpi-detector-linux-${arch_s}"
+    error "Для $ARCH нет подходящего файла или GitHub недоступен."
+    return 1
   fi
   info "Скачивание $(basename "$url") (${tag:-$DPI_PIN_VER})..."
   if ! download_file "$url" "$DPI_BIN"; then
@@ -6818,7 +6817,7 @@ run_dpi_detector() {
 # ---------------------------------------------------------------------------
 # 12. AmneziaWG для OpenWrt (Slava-Shchipunov/awg-openwrt)
 # ---------------------------------------------------------------------------
-AWG_INSTALL_URL="https://raw.githubusercontent.com/Slava-Shchipunov/awg-openwrt/refs/heads/master/amneziawg-install.sh"
+AWG_INSTALL_URL="https://raw.githubusercontent.com/Slava-Shchipunov/awg-openwrt/7125b719f73e34e45432a6c4fa34f28eec35a05c/amneziawg-install.sh"
 
 run_awg_install() {
   local tmp_awg="${MENU_TMPDIR}/amneziawg-install.sh"
@@ -6827,8 +6826,10 @@ run_awg_install() {
     error "Не удалось скачать ${AWG_INSTALL_URL}"
     return 1
   fi
-  tr -d '\r' < "$tmp_awg" > "${tmp_awg}.lf"
-  mv -f "${tmp_awg}.lf" "$tmp_awg"
+  [ "$(file_sha256 "$tmp_awg")" = da7a8982a03a78645cc34d1e030e2a9fb03916422af32c77e62b8e73511eeed5 ] || {
+    error "Установщик AWG не прошёл проверку."; return 1
+  }
+  sh -n "$tmp_awg" || return 1
   if [ -c /dev/tty ]; then
     sh "$tmp_awg" </dev/tty
   else
@@ -6876,17 +6877,24 @@ toggle_flow_offload_fix() {
 
 menu_backup_all() {
   check_free_space_kb 2048 || return 1
-  local bak_file="${MENU_DIR}/backup-$(date +%Y%m%d-%H%M%S).tar.gz" bak_tmp items="" d old i=0
-  bak_tmp="${bak_file}.tmp"
+  local bak_file bak_tmp items="" d old i=0
+  bak_tmp=$(mktemp "$MENU_DIR/backup-$(date +%Y%m%d-%H%M%S)-XXXXXX") || return 1
+  bak_file="$bak_tmp.tar.gz"
   for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang /etc/config/zapret2 /opt/zapret2/ipset; do
-    [ -e "$d" ] && items="${items} ${d}"
+    [ -e "$d" ] && items="$items ${d#/}"
   done
   if [ -z "$items" ]; then
+    rm -f "$bak_tmp"
     warn "Нет данных для резервного копирования."
     return 1
   fi
   # shellcheck disable=SC2086
-  if tar --exclude='*.bak.*' -czf "$bak_tmp" $items 2>/dev/null && mv -f "$bak_tmp" "$bak_file"; then
+  if (umask 077; cd / || exit 1
+      if tar --help 2>&1 | grep -q -- '--exclude'; then
+        tar --exclude='*.bak.*' -czf "$bak_tmp" $items
+      else
+        tar -czf "$bak_tmp" $items
+      fi) && validate_archive "$bak_tmp" && mv -f "$bak_tmp" "$bak_file"; then
     info "Бэкап создан: ${bak_file} ($(du -h "$bak_file" 2>/dev/null | awk '{print $1}'))"
     for old in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
       i=$((i + 1))
@@ -6897,6 +6905,16 @@ menu_backup_all() {
     error "Ошибка создания бэкапа."
     return 1
   fi
+}
+
+validate_archive() {
+  local names="$MENU_TMPDIR/restore.names"
+  tar -tzf "$1" > "$names" && [ -s "$names" ] &&
+  awk '/(^|\/)\.\.?(\/|$)/ {exit 1}
+       /^(etc\/(nfqws2?|warpscout|tg-ws-proxy)|opt\/zapret2\/ipset)(\/|$)/ {next}
+       /^etc\/(hosts|nfqws-menu\/lang|config\/zapret2)$/ {next}
+       {exit 1}' "$names" || return 1
+  tar -tvzf "$1" > "$names" && awk '!/^[-d]/ {exit 1}' "$names"
 }
 
 menu_restore_all() {
@@ -6915,11 +6933,15 @@ menu_restore_all() {
   picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
   [ -z "$picked" ] || [ ! -f "$picked" ] && { warn "Неверный выбор."; return 1; }
   confirm_no "Восстановить конфиги из $(basename "$picked") поверх текущих?" || return 0
-  if tar -xzf "$picked" -C / 2>/dev/null; then
-    info "Конфиги восстановлены."
-    [ -x /etc/init.d/nfqws-keenetic ] && /etc/init.d/nfqws-keenetic restart >/dev/null 2>&1 || true
-    [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart >/dev/null 2>&1 || true
-    /etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+  local archive="$MENU_TMPDIR/restore.tar.gz" s running=""
+  cp "$picked" "$archive" && validate_archive "$archive" || { error "Неподдерживаемый или повреждённый архив."; return 1; }
+  menu_backup_all || return 1
+  for s in nfqws-keenetic nfqws2-keenetic zapret2 dnsmasq; do
+    if [ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" running >/dev/null 2>&1; then running="$running $s"; fi
+  done
+  if tar -xzf "$archive" -C /; then
+    for s in $running; do service_restart "/etc/init.d/$s" || return 1; done
+    info "Файлы восстановлены. Проверьте службы без поддержки running."
   else
     error "Ошибка распаковки архива."
     return 1
@@ -7120,21 +7142,21 @@ menu_service() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1)
-        pkg_update || true
+        pkg_update || { error "Не удалось обновить индекс."; pause; continue; }
         if [ "$PKG_MGR" = "opkg" ]; then
-          opkg_kill_others
+          opkg_wait || continue
           for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
             pkg_is_installed "$p" && opkg upgrade "$p"
           done
         elif [ "$PKG_MGR" = "apk" ]; then
           for p in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
-            pkg_is_installed "$p" && apk add -u "$p" 2>/dev/null || true
+            if pkg_is_installed "$p"; then apk add -u "$p" || error "Ошибка обновления $p"; fi
           done
         fi
         pause
         ;;
       2)
-        opkg_kill_others
+
         pkg_update && info "Индекс пакетов обновлён." || error "Ошибка обновления индекса."
         pause
         ;;
@@ -7185,23 +7207,17 @@ menu_remove() {
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       1)
-        /etc/init.d/nfqws-keenetic stop 2>/dev/null || true
-        /etc/init.d/nfqws-keenetic disable 2>/dev/null || true
-        pkg_remove nfqws-keenetic 2>/dev/null || true
+        remove_installed nfqws-keenetic || { pause; continue; }
         info "nfqws-keenetic удалён."
         pause
         ;;
       2)
-        /etc/init.d/nfqws2-keenetic stop 2>/dev/null || true
-        /etc/init.d/nfqws2-keenetic disable 2>/dev/null || true
-        pkg_remove nfqws2-keenetic 2>/dev/null || true
+        remove_installed nfqws2-keenetic || { pause; continue; }
         info "nfqws2-keenetic удалён."
         pause
         ;;
       3)
-        /etc/init.d/nfqws-keenetic-web stop 2>/dev/null || true
-        /etc/init.d/nfqws-keenetic-web disable 2>/dev/null || true
-        pkg_remove nfqws-keenetic-web 2>/dev/null || true
+        remove_installed nfqws-keenetic-web || { pause; continue; }
         info "nfqws-keenetic-web удалён."
         pause
         ;;
@@ -7215,11 +7231,7 @@ menu_remove() {
         ;;
       5)
         confirm_no "Удалить все компоненты nfqws и warpscout?" || continue
-        for s in nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
-          /etc/init.d/"$s" stop 2>/dev/null || true
-          /etc/init.d/"$s" disable 2>/dev/null || true
-        done
-        pkg_remove nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic 2>/dev/null || true
+        remove_installed nfqws-keenetic-web nfqws2-keenetic nfqws-keenetic || { pause; continue; }
         rm -f /usr/bin/warpscout
         info "Компоненты удалены."
         pause
@@ -7291,13 +7303,20 @@ menu_update_self() {
           pause
           continue
         fi
-        backup_file "$self_path"
-        if ! cp -f "$tmp_self" "$self_path"; then
+        if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
+          local sums="$MENU_TMPDIR/menu.sums" expected
+          download_file "$OPENWRT_RAW_BASE/SHA256SUMS" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
+          expected=$(awk '$2=="nfqws-menu.sh" {print $1; exit}' "$sums")
+          [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
+        else
+          confirm_no "Пользовательский URL без проверки SHA256. Продолжить?" || continue
+        fi
+        if ! backup_file "$self_path" || ! atomic_copy "$tmp_self" "$self_path" 755; then
           error "Не удалось записать обновление в ${self_path} (проверьте свободное место)."
           pause
           continue
         fi
-        chmod +x "$self_path"
+
         info "Скрипт обновлён."
         if [ "${CLI_MODE:-0}" -eq 1 ]; then
           _cleanup_tmpdir
@@ -7411,7 +7430,7 @@ draw_menu() {
     printf '%s\n' "${YELLOW}[::]  INSTALL & SYSTEM${NC}"
     printf "      1.  Install NFQWS / NFQWS2 / Web / DoH\n"
     printf "      2.  zapret2 + LuCI & Flowseal strategies\n"
-    printf "      3.  %-22s  4.  %s\n" "apk signature fix (OWrt25)" "OpenWrt mirrors (opkg/apk)"
+    printf "      3.  %-22s  4.  %s\n" "apk keys (OWrt25)" "OpenWrt mirrors (opkg/apk)"
     printf '%s\n' "${YELLOW}[::]  STRATEGIES, LISTS & YOUTUBE${NC}"
     printf "      5.  Select strategy (nfqws / nfqws2)\n"
     printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / No-Fake)\n"
@@ -7427,7 +7446,7 @@ draw_menu() {
     printf '%s\n' "${YELLOW}[::]  УСТАНОВКА И СИСТЕМА${NC}"
     printf "      1.  Установка NFQWS / NFQWS2 / Web / DoH\n"
     printf "      2.  zapret2 + LuCI и стратегии Flowseal\n"
-    printf "      3.  %-22s  4.  %s\n" "Fix подписи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
+    printf "      3.  %-22s  4.  %s\n" "Ключи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
     printf '%s\n' "${YELLOW}[::]  СТРАТЕГИИ, СПИСКИ И YOUTUBE${NC}"
     printf "      5.  Выбор стратегии (nfqws / nfqws2)\n"
     printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)\n"
@@ -7487,7 +7506,7 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   1, nfqws       Установка NFQWS / NFQWS2 / Web / DoH
   2, z2, zapret2 Меню zapret2 + LuCI и стратегии Flowseal
   z2-auto        Автонастройка zapret2 (4K YouTube + Discord + сайты)
-  3, apk-fix     Fix подписи apk для OpenWrt 25.xx (CLI + LuCI)
+  3, apk-fix     Проверка ключей apk и миграция старого профиля
   4, mirrors     Смена зеркал репозиториев OpenWrt (opkg / apk)
   5, strategy    Выбор стратегии (nfqws / nfqws2)
   6, yt, youtube Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)

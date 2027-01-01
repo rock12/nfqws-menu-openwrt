@@ -1,0 +1,115 @@
+#!/bin/sh
+# Extract only the functions under test. Never run router startup code.
+set -eu
+d=$(mktemp -d ./test.XXXXXX)
+trap 'exec 3>&-; rm -rf "$d"' EXIT
+MENU_TMPDIR=$d
+MENU_DIR=$MENU_TMPDIR
+for f in pkg_update pkg_install pkg_remove opkg_wait atomic_copy backup_file validate_archive stage_feed_package switch_remove remove_installed file_sha256 fetch_key zapret2_install verify_z2_asset menu_strategies _safe_filename; do
+  sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh >> "$d/functions"
+done
+. "$d/functions"
+info() { :; }
+warn() { :; }
+error() { :; }
+pidof() { return 1; }
+sleep() { :; }
+opkg() {
+  echo "opkg $*" >&3
+  if [ "$1" = download ]; then echo test > "$2"_1.ipk; fi
+}
+apk() {
+  echo "apk $*" >&3
+  if [ "$1" = fetch ]; then echo test > "$2"-1.apk; fi
+  return "$apk_rc"
+}
+exec 3>"$d/log"
+apk_rc=0
+for PKG_MGR in opkg apk; do
+  pkg_update
+  pkg_install sample
+  pkg_remove sample
+  stage_feed_package "demo-$PKG_MGR"
+  [ -s "$staged_pkg" ]
+done
+grep -qx 'opkg install sample' "$d/log"
+grep -qx 'opkg remove sample' "$d/log"
+grep -qx 'apk --update-cache add sample' "$d/log"
+grep -qx 'apk del sample' "$d/log"
+apk_rc=1
+if pkg_install broken; then exit 1; fi
+if grep -q untrusted "$d/log"; then exit 1; fi
+pidof() { return 0; }
+PKG_MGR=opkg
+if pkg_install busy; then exit 1; fi
+if grep -q busy "$d/log"; then exit 1; fi
+pkg_is_installed() { return 0; }
+confirm_no() { return 0; }
+menu_backup_all() { return 1; }
+pkg_remove() { echo removed > "$d/removed"; }
+if switch_remove old; then exit 1; fi
+[ ! -f "$d/removed" ]
+echo "PASS apk/opkg, busy lock, switch cancellation"
+echo old > "$d/live"
+backup_file "$d/live"
+backup_file "$d/live"
+set -- "$d"/live.bak.*
+[ "$#" = 2 ]
+if atomic_copy "$d/missing" "$d/live" 600; then exit 1; fi
+grep -qx old "$d/live"
+echo new > "$d/source"
+atomic_copy "$d/source" "$d/live" 600
+grep -qx new "$d/live"
+download_file() { echo invalid > "$2"; }
+if fetch_key https://example.invalid/nfqws-keenetic.pem "$d/live"; then exit 1; fi
+grep -qx new "$d/live"
+mkdir -p "$d/etc/nfqws"
+echo data > "$d/etc/nfqws/test"
+(cd "$d" && tar -czf good.tar.gz etc/nfqws && tar -czf bad.tar.gz live)
+validate_archive "$d/good.tar.gz"
+if validate_archive "$d/bad.tar.gz"; then exit 1; fi
+echo "PASS backup, atomic write, key mismatch, archive scope"
+NFQWS_VER=1
+STRAT_CACHE_DIR="$MENU_DIR/cache"
+REPO_SHA256SUMS_CACHE="$MENU_DIR/sums"
+RAW_BASE=offline
+BOLD='' NC='' LBL_M2='' LBL_BACK='' LBL_PROMPT=''
+pick_nfqws_ver() { :; }
+nfqws_conf_path() { echo "$MENU_DIR/live"; }
+nfqws_init_path() { echo fake; }
+list_strategies() { echo test.conf; }
+read_menu() { CHOICE=1; }
+download_file() { return 1; }
+adapt_conf_paths_openwrt() { :; }
+sync_blobs_and_lua_for_conf() { :; }
+fix_isp_interface() { :; }
+confirm_no() { return 1; }
+service_restart() { return "$rc"; }
+mkdir -p "$STRAT_CACHE_DIR/nfqws1"
+src="$STRAT_CACHE_DIR/nfqws1/test.conf"
+echo 'MODE_LIST="test"' > "$src"
+echo "$(file_sha256 "$src")  strategies/nfqws1/test.conf" > "$REPO_SHA256SUMS_CACHE"
+rc=1
+if menu_strategies >/dev/null; then exit 1; fi
+grep -qx new "$d/live"
+rc=0
+menu_strategies >/dev/null
+cmp "$src" "$d/live"
+echo broken > "$src"
+if menu_strategies >/dev/null; then exit 1; fi
+grep -q MODE_LIST "$d/live"
+echo "PASS offline config, restart rollback, hash rejection"
+# Verify both package formats reject a damaged release before switching.
+check_free_space_kb() { :; }
+_zapret2_owrt_arch() { echo x86_64; }
+ZAPRET2_REL_BASE=mock
+pkg_update() { :; }
+download_file() { echo bad > "$2"; echo "$1" >> "$d/urls"; }
+switch_remove() { echo switched > "$d/switched"; return 1; }
+for PKG_MGR in apk opkg; do
+  if zapret2_install; then exit 1; fi
+  [ ! -f "$d/switched" ]
+done
+grep -qx 'mock/zapret2_x86_64.apk' "$d/urls"
+grep -qx 'mock/zapret2_x86_64.ipk' "$d/urls"
+echo "PASS bad APK/IPK blocked before package removal"
