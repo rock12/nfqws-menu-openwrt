@@ -108,6 +108,12 @@ printf 'old.example\n' > "$d/etc/nfqws2/lists/google.list"
 printf -- '-- updated lua\n' > "$d/owrt/quic-upgrade.lua"
 printf -- '-- old lua\n' > "$d/z2/lua/quic-upgrade.lua"
 _sync_extra_assets
+grep -q old.example "$d/etc/nfqws/google.list"
+grep -q 'old lua' "$d/z2/lua/quic-upgrade.lua"
+cp "$d/etc/nfqws/google.list" "$CACHE_DIR/nfqws-lists/nfqws1-google.list"
+cp "$d/etc/nfqws2/lists/google.list" "$CACHE_DIR/nfqws-lists/nfqws2-google.list"
+cp "$d/z2/lua/quic-upgrade.lua" "$CACHE_DIR/openwrt-lua/quic-upgrade.lua"
+_sync_extra_assets
 cmp "$d/input/strategies/blobs/a.bin" "$d/etc/nfqws/a.bin"
 cmp "$d/input/strategies/blobs/a.bin" "$d/etc/nfqws2/blobs/a.bin"
 cmp "$d/input/strategies/lists/google.list" "$d/etc/nfqws/google.list"

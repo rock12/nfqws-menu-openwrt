@@ -84,6 +84,8 @@ adapt_conf_paths_openwrt() { :; }
 sync_blobs_and_lua_for_conf() { :; }
 fix_isp_interface() { :; }
 confirm_no() { return 1; }
+strategy_check() { return 0; }
+restart_checked() { service_restart "$1"; }
 service_restart() { return "$rc"; }
 mkdir -p "$STRAT_CACHE_DIR/nfqws1"
 src="$STRAT_CACHE_DIR/nfqws1/test.conf"

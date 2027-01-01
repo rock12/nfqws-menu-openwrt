@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.80-openwrt
+# Версия: 1.0.81-openwrt
 
-SCRIPT_VERSION="1.0.80-openwrt"
+SCRIPT_VERSION="1.0.81-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -789,7 +789,7 @@ pick_nfqws_ver() {
   refresh_nfqws_flags
   if [ "$HAS_NFQWS1" -eq 0 ] && [ "$HAS_NFQWS2" -eq 0 ]; then
     if zapret2_is_installed; then
-      warn "У вас установлен zapret2 (пункт 10). Пункты 2..8 относятся к nfqws-keenetic / nfqws2-keenetic."
+      warn "У вас установлен zapret2. Выбор его стратегий доступен в разделе 2."
     else
       warn "Ни nfqws-keenetic, ни nfqws2-keenetic не установлены."
     fi
@@ -1427,6 +1427,178 @@ zapret2_apply_and_restart() {
   zapret2_health
 }
 
+check_note() {
+  case "$1" in
+    x) errors=$((errors+1)) ;;
+    '!') warnings=$((warnings+1)) ;;
+  esac
+  printf '[%s] %s\n' "$1" "$2" >> "$report" || errors=$((errors+1))
+}
+
+strategy_check() {
+  local kind="$1" candidate="$2" mode_check="$3" base="$MENU_TMPDIR/check"
+  local report="$base.log" errors=0 warnings=0 init bin flag path expected free iface key val
+  [ -s "$candidate" ] || { error "Нет данных для диагностики."; return 1; }
+  printf 'OpenWrt | %s | %s | %s\n' "$kind" "$PKG_MGR" "$(date)" > "$report" || return 1
+  case "$kind" in
+    z2) init=/etc/init.d/zapret2; bin=""
+        for path in /opt/zapret2/nfq2/nfqws2 /opt/zapret2/nfq/nfqws2 /opt/zapret2/nfqws2 /opt/zapret2/*/nfqws2; do
+          if [ -x "$path" ]; then bin=$path; break; fi
+        done ;;
+    1|2) init=$(nfqws_init_path "$kind")
+         if [ "$kind" = 1 ]; then bin=nfqws; else bin=nfqws2; fi
+         bin=$(command -v "$bin" || true)
+         sh -n "$candidate" 2>/dev/null || check_note x "Ошибка синтаксиса sh. Проверьте кавычки." ;;
+    *) return 1 ;;
+  esac
+  [ -x "$init" ] && check_note + "$init" || check_note x "Нет службы $init. Проверьте установку."
+  check_nfqueue_kmods && check_note + NFQUEUE || check_note '!' "Проверьте модули kmod-nfnetlink-queue и kmod-nft-queue."
+  free=$(overlay_free_kb || true)
+  case "$free" in
+    ''|*[!0-9]*) check_note '!' "Свободное место неизвестно" ;;
+    *) check_note + "Overlay, КиБ свободно — $free"
+       [ "$free" -ge 512 ] || check_note '!' "Мало места для резервной копии" ;;
+  esac
+  if flow_offload_enabled && ! flow_offload_fix_applied; then check_note '!' "Flow Offloading включён. Проверьте S → 5."; fi
+  sed -e '/^[[:space:]]*#/d' -e 's/[[:space:]]#.*//' -e "s/['\"]//g" "$candidate" > "$base.data" || return 1
+  grep -Eq '/opt/etc/nfqws|%[A-Za-z0-9_]+%|--wf-' "$base.data" && check_note x "Остались пути Keenetic или параметры Windows. Нужна адаптация."
+  grep -oE -- '--[a-z][a-z0-9-]*' "$base.data" | sort -u > "$base.flags" || return 1
+  [ -s "$base.flags" ] || check_note x "Нет параметров движка"
+  : > "$base.help" || return 1
+  if [ -x "$bin" ]; then
+    check_note + "$bin"
+    "$bin" --help 2>&1 | grep -oE -- '--[a-z][a-z0-9-]*' | sort -u > "$base.help"
+    [ -s "$base.help" ] || check_note '!' "Справка недоступна. Проверка флагов неполная."
+  else
+    check_note x "Не найден исполняемый файл движка. Проверьте пакет и PATH."
+  fi
+  while read -r flag; do
+    case "$kind/$flag" in
+      1/--lua*|1/--blob|1/--import|1/--template|1/--payload|2/--dpi-desync*|z2/--dpi-desync*)
+        check_note x "$flag несовместим с движком. Выберите профиль другой версии."; continue ;;
+    esac
+    if [ -s "$base.help" ] && ! grep -Fxq -- "$flag" "$base.help"; then check_note '!' "$flag отсутствует в --help. Уточните версию."; fi
+  done < "$base.flags"
+  check_note + "Различных флагов — $(wc -l < "$base.flags")"
+  if [ "$kind" != z2 ]; then
+    for key in ISP_INTERFACE NFQUEUE_NUM TCP_PORTS UDP_PORTS CONFIG_VERSION; do
+      case "$(grep -c "^$key=" "$base.data")" in
+        0) check_note '!' "$key отсутствует. Проверьте настройки службы." ;;
+        1) : ;;
+        *) check_note x "$key указан несколько раз. Оставьте одно значение." ;;
+      esac
+    done
+  fi
+  if [ -r /proc/net/netfilter/nfnetlink_queue ]; then
+    check_note + "Очереди до применения — $(awk '{printf "%s ",$1}' /proc/net/netfilter/nfnetlink_queue)"
+  fi
+  if ! grep -Eq '^(TCP|UDP)_PORTS=[0-9]' "$base.data"; then
+    check_note '!' "Не заданы порты перехвата TCP/UDP. Проверьте правила firewall."
+  fi
+  if grep -Eq -- '--(filter-tcp|filter-udp|lua-init|blob|lua-desync|hostlist|ipset)=([[:space:]]|$)' "$base.data"; then
+    check_note x "Обнаружен параметр без значения. Проверьте порты, пути и аргументы."
+  fi
+  while IFS='=' read -r key val; do
+    case "$key" in
+      TCP_PORTS|UDP_PORTS|IPV6_TCP_PORTS|IPV6_UDP_PORTS)
+        [ -n "$val" ] || continue
+        if printf '%s\n' "$val" | awk -F, '{for(i=1;i<=NF;i++){
+          n=split($i,p,/[:-]/)
+          if ($i !~ /^[0-9]+([:-][0-9]+)?$/ || p[1]+0<1 || p[n]+0>65535 || p[1]+0>p[n]+0) exit 1
+        }}'; then check_note + "$key=$val"; else check_note x "$key — проверьте диапазоны 1–65535"; fi ;;
+      NFQUEUE_NUM)
+        if printf '%s\n' "$val" | awk '!/^[0-9]+$/ || $0+0>65535 {exit 1}'; then check_note + "NFQUEUE $val"; else check_note x "Номер очереди вне 0–65535"; fi ;;
+      ISP_INTERFACE)
+        case "$val" in ''|*[!a-zA-Z0-9_@.:-]*) check_note '!' "Проверьте имя WAN"; continue ;; esac
+        for iface in $val; do
+          [ -d "/sys/class/net/$iface" ] && check_note + "WAN $iface" || check_note '!' "Интерфейс $iface не найден. Проверьте WAN."
+        done ;;
+    esac
+  done < "$base.data"
+  grep -oE '/(etc/nfqws2?|opt/zapret2)/[a-zA-Z0-9_./+-]+\.(bin|lua|txt|list)(\.gz)?' "$base.data" | sort -u > "$base.files" || return 1
+  while read -r path; do
+    if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+      check_note x "Нет доступа к $path. Проверьте синхронизацию."
+    elif [ ! -s "$path" ]; then
+      case "$path" in
+        *.lua|*.bin) check_note x "Пустой файл $path" ;;
+        *) check_note '!' "Пустой список $path" ;;
+      esac
+    elif head -c 256 "$path" | grep -Eiq '<html|<!doctype html'; then
+      check_note x "Вместо файла получен HTML — $path"
+    else
+      case "$path" in
+        /etc/nfqws/*.bin|/etc/nfqws2/*.bin)
+          expected=$(blob_expected_sha256 "$(basename "$path")" || true)
+          if [ -n "$expected" ] && [ "$(file_sha256 "$path")" != "$expected" ]; then
+            check_note x "SHA-256 не совпадает — $path"; continue
+          fi ;;
+      esac
+      check_note + "$path"
+    fi
+  done < "$base.files"
+  check_note = "Ошибок — $errors. Предупреждений — $warnings."
+  atomic_copy "$report" /tmp/nfqws-diagnosis.txt 600 || warn "Отчёт не сохранён"
+  if [ "$mode_check" != 1 ] || [ "$errors" -gt 0 ]; then cat "$report"; fi
+  [ "$errors" -eq 0 ] || return 1
+  if [ "$mode_check" = 0 ]; then
+    confirm_no "Применить конфигурацию и перезапустить службу?" || { info "Отменено"; return 3; }
+  fi
+  return 0
+}
+
+z2_candidate() {
+  printf 'TCP_PORTS=%s\nUDP_PORTS=%s\n%s\n' "$2" "$3" "$1" > "$MENU_TMPDIR/z2.check" &&
+    strategy_check z2 "$MENU_TMPDIR/z2.check" "$4"
+}
+
+checked_z2() {
+  local prior="$MENU_TMPDIR/z2.before" pending tcp udp
+  tcp=$(uci -q get zapret2.config.NFQWS2_PORTS_TCP || true)
+  udp=$(uci -q get zapret2.config.NFQWS2_PORTS_UDP || true)
+  z2_candidate "$1" "${4-$tcp}" "${5-$udp}" "$3" || return $?
+  pending=$(uci -q changes zapret2) || { error "Не удалось проверить UCI zapret2"; return 1; }
+  [ -z "$pending" ] || { error "Есть несохранённые изменения zapret2. Завершите их в LuCI."; return 1; }
+  cp /etc/config/zapret2 "$prior" || return 1
+  if [ "$3" != 1 ]; then backup_file /etc/config/zapret2 || return 1; fi
+  { [ "$#" -lt 5 ] || {
+    uci_set_val zapret2.config.NFQWS2_PORTS_TCP "$4" &&
+    uci_set_val zapret2.config.NFQWS2_PORTS_UDP "$5"
+  }; } &&
+    uci_set_val zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE "$2" &&
+    uci_set_val zapret2.config.NFQWS2_OPT "$1" &&
+    uci commit zapret2 || {
+      uci -q revert zapret2 || error "Проверьте uci changes zapret2"
+      error "Не удалось сохранить UCI zapret2."; return 1
+    }
+  zapret2_apply_and_restart && return 0
+  error "Сбой запуска zapret2. Возвращаю конфигурацию."
+  atomic_copy "$prior" /etc/config/zapret2 600 && zapret2_apply_and_restart || error "Откат не подтверждён. Проверьте logread."
+  return 1
+}
+
+check_current() {
+  local v file found=0 status=0
+  for v in 1 2; do
+    file=$(nfqws_conf_path "$v")
+    [ -f "$file" ] || continue
+    found=1
+    strategy_check "$v" "$file" 2 || status=1
+  done
+  if [ -f /etc/config/zapret2 ]; then
+    found=1
+    z2_candidate "$(uci -q get zapret2.config.NFQWS2_OPT)" "$(uci -q get zapret2.config.NFQWS2_PORTS_TCP)" "$(uci -q get zapret2.config.NFQWS2_PORTS_UDP)" 2 || status=1
+  fi
+  [ "$found" = 1 ] || { error "Конфигураций нет. Проверьте установку в разделе 1 или 2."; return 1; }
+  return "$status"
+}
+
+restart_checked() {
+  service_restart "$1" || return 1
+  sleep 1
+  nfqws_service_running "$2"
+}
+
 zapret2_apply_balanced_preset() {
   if ! zapret2_is_installed || ! command -v uci >/dev/null 2>&1; then
     error "Сначала установите zapret2 (пункт 1)."
@@ -1533,12 +1705,7 @@ zapret2_apply_balanced_preset() {
 --new --filter-tcp=2053,2083,2087,2096,8443 --filter-l7=tls <HOSTLIST> --payload=tls_client_hello --lua-desync=fake:blob=${b_disc_tls}:repeats=8:tcp_ts=-600000:tcp_ts_up --lua-desync=multisplit:pos=1:${seq_tls}
 --new --filter-udp=19294-19344,50000-50100 --filter-l7=discord,stun --payload=discord_ip_discovery,stun --lua-desync=fake:blob=${b_disc}:repeats=6"
 
-  backup_file /etc/config/zapret2
-  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "80,443,1984,2053,2083,2087,2096,5222,8443"
-  uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "443,590-600,1400,3478-3481,5349,19294-19344,49152-65535"
-  uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443"
-  uci_set_val "zapret2.config.NFQWS2_OPT" "$opt"
-  uci commit zapret2
+  checked_z2 "$opt" 443 0 "80,443,1984,2053,2083,2087,2096,5222,8443" "443,590-600,1400,3478-3481,5349,19294-19344,49152-65535" || return $?
   rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
   if [ -n "$obs_hook" ]; then
     mkdir -p "$MENU_DIR"
@@ -1548,7 +1715,7 @@ zapret2_apply_balanced_preset() {
     mkdir -p "$MENU_DIR"
     : > "${MENU_DIR}/z2_yt_watchdog"
   fi
-  [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+
   if flow_offload_enabled && ! flow_offload_fix_applied; then
     if [ "${CLI_MODE:-0}" -eq 0 ] && confirm_yes "Включён Flow Offloading — применить FIX в firewall4 автоматически (нужно для корректной работы zapret2 / 4K)?"; then
       toggle_flow_offload_fix
@@ -1912,22 +2079,13 @@ _zapret2_apply_flowseal_bat() {
       ;;
   esac
 
-  if [ "$quiet" -eq 0 ]; then backup_file /etc/config/zapret2 || return 1; fi
   local keepalive=0
   case "$final_opt" in *wssize_compensate*|*wssize_fixer*) keepalive=443 ;; esac
-  uci_set_val zapret2.config.NFQWS2_PORTS_TCP "$tcp_ports" &&
-    uci_set_val zapret2.config.NFQWS2_PORTS_UDP "$udp_ports" &&
-    uci_set_val zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE "$keepalive" &&
-    uci_set_val zapret2.config.NFQWS2_OPT "$final_opt" &&
-    uci commit zapret2 || { error "Не удалось записать параметры zapret2."; return 1; }
-  if [ -x /etc/init.d/zapret2 ]; then
-    zapret2_apply_and_restart || return 1
-    if [ "$quiet" -eq 0 ]; then
-      rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog"
-    fi
-    return 0
+  checked_z2 "$final_opt" "$keepalive" "$quiet" "$tcp_ports" "$udp_ports" || return $?
+  if [ "$quiet" -eq 0 ]; then
+    rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog"
   fi
-  return 2
+  return 0
 }
 
 zapret2_select_flowseal_strategy() {
@@ -1974,10 +2132,10 @@ zapret2_select_flowseal_strategy() {
   local rc=$?
   if [ "$rc" -eq 0 ]; then
     info "Стратегия ${picked} адаптирована и применена в zapret2!"
-  elif [ "$rc" -eq 2 ]; then
-    warn "UCI обновлён, но /etc/init.d/zapret2 не найден."
+  elif [ "$rc" -eq 3 ]; then
+    return 0
   else
-    error "Не удалось распарсить аргументы winws2.exe из ${picked}."
+    error "Стратегия $picked не применена. См. сообщения выше."
     return 1
   fi
 }
@@ -2616,7 +2774,12 @@ nfqws1_apply_flowseal_bat() {
 
   full_opt=$(flowseal_nfqws1_options "$tmp_bat" "$tmp_blobs" "$gf_on") || { error "Не удалось конвертировать Flowseal .bat для nfqws v1."; return 1; }
   [ -n "$full_opt" ] || { error "Пустая стратегия после конвертации."; return 1; }
-
+  if printf '%s\n' "$full_opt" | grep -Eq -- '--(template|import|blob|lua-init)(=| |$)'; then
+    error "Файл Flowseal требует v2. Для nfqws v1 выберите родной профиль .conf."
+    return 1
+  fi
+  tcp_ports=$(printf '%s' "$tcp_ports" | tr '-' ':')
+  udp_ports=$(printf '%s' "$udp_ports" | tr '-' ':')
   # Загружаем нужные .bin blobs и списки Flowseal в /etc/nfqws/{blobs,lists}
   local bdir="/etc/nfqws/blobs" ldir="/etc/nfqws/lists" bpath bname pair src dst
   mkdir -p "$bdir" "$ldir"
@@ -2676,15 +2839,16 @@ NFQUEUE_NUM=200
 CONFIG_VERSION=8
 EOF
   fix_isp_interface "$tmp_conf" "$old_isp" || {
-    [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || true
+    [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || return 1
   }
   keep_openwrt_settings "$conf" "$tmp_conf" || return 1
+  strategy_check 1 "$tmp_conf" 0 || return $?
   if [ -f "$conf" ]; then
     cp "$conf" "$old" && backup_file "$conf" || return 1
     existed=1
   fi
   mkdir -p "$(dirname "$conf")" && atomic_copy "$tmp_conf" "$conf" 600 || return 1
-  if ! sh -n "$conf" || ! service_restart "$init_s"; then
+  if ! restart_checked "$init_s" 1; then
     error "Ошибка применения Flowseal для nfqws v1. Возвращаю предыдущий конфиг."
     if [ "$existed" = 1 ]; then
       atomic_copy "$old" "$conf" 600 && service_restart "$init_s" || error "Проверьте сервис и резервную копию."
@@ -2783,31 +2947,30 @@ menu_strategies() {
 
   keep_openwrt_settings "$conf" "$tmp_conf" || return 1
   sh -n "$tmp_conf" && sync_blobs_and_lua_for_conf "$tmp_conf" "$ver" || return 1
-  if [ -f "$conf" ]; then
-    cp "$conf" "$old" && backup_file "$conf" || return 1
-    existed=1
-  fi
-  mkdir -p "$(dirname "$conf")" && atomic_copy "$tmp_conf" "$conf" 600 || return 1
-
-
 
   if [ "$had_rkn" -eq 1 ]; then
     local ldir rkn_p
     ldir=$(nfqws_lists_dir "$ver")
     rkn_p="${ldir}/rkn.list"
-    if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$conf"; then
-      if grep -qE '^MODE_LIST="' "$conf" 2>/dev/null; then
-        sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$conf" 2>/dev/null || true
-        if grep -q "rkn.list" "$conf" 2>/dev/null; then
+    if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$tmp_conf"; then
+      if grep -qE '^MODE_LIST="' "$tmp_conf" 2>/dev/null; then
+        sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$tmp_conf" 2>/dev/null || true
+        if grep -q "rkn.list" "$tmp_conf" 2>/dev/null; then
           info "Восстановлена привязка rkn.list в MODE_LIST."
         else
           warn "Не удалось восстановить привязку rkn.list в MODE_LIST."
         fi
       else
-        warn "MODE_LIST=\"...\" не найден в $conf — добавьте --hostlist=${rkn_p} вручную."
+        warn "MODE_LIST=\"...\" не найден в $tmp_conf — добавьте --hostlist=${rkn_p} вручную."
       fi
     fi
   fi
+  strategy_check "$ver" "$tmp_conf" 0 || return $?
+  if [ -f "$conf" ]; then
+    cp "$conf" "$old" && backup_file "$conf" || return 1
+    existed=1
+  fi
+  mkdir -p "$(dirname "$conf")" && atomic_copy "$tmp_conf" "$conf" 600 || return 1
 
   if confirm_no "Перезаписать списки, включая пользовательские user.list и exclude.list?"; then
     local ldir lst
@@ -2818,7 +2981,7 @@ menu_strategies() {
     done
   fi
 
-  if ! sh -n "$conf" || ! service_restart "$init_s"; then
+  if ! restart_checked "$init_s" "$ver"; then
     error "Ошибка применения. Возвращаю предыдущий конфиг."
     if [ "$existed" = 1 ]; then
       atomic_copy "$old" "$conf" 600 && service_restart "$init_s" || error "Проверьте сервис и резервную копию."
@@ -3443,7 +3606,7 @@ menu_hosts() {
         pause
         continue
       fi
-      ig_cdn="$ig_best"
+      ig_cdn=""
       info "Проверка CDN-кандидатов (static.cdninstagram.com)..."
       while IFS= read -r yip || [ -n "$yip" ]; do
         [ -z "$yip" ] && continue
@@ -3461,9 +3624,10 @@ menu_hosts() {
             ;;
         esac
       done < "$ig_raw"
+      [ -n "$ig_cdn" ] || { warn "CDN не ответил. hosts оставлен без изменений."; continue; }
       info "Лучший IP: instagram.com=${ig_best} (${ig_best_t}s), CDN=${ig_cdn}"
       if confirm_yes "Закрепить ${ig_best} / ${ig_cdn} для Instagram и CDN в /etc/hosts?"; then
-        backup_file /etc/hosts
+        backup_file /etc/hosts || continue
         if grep -q '# BEGIN nfqws-menu instagram' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu instagram' /etc/hosts 2>/dev/null; then
           sed -i '/# BEGIN nfqws-menu instagram/,/# END nfqws-menu instagram/d' /etc/hosts 2>/dev/null || true
         fi
@@ -3926,11 +4090,11 @@ _diag_bench_zapret2() {
   warn "Автоподбор (${mode}, доменов: ${total}) по очереди адаптирует каждую стратегию Flowseal (.bat), перезапустит zapret2 и проверит доступность."
   confirm_no "Начать автоподбор для zapret2?" || return 0
 
-  backup_file /etc/config/zapret2
-  local orig_tcp orig_udp orig_opt gf_on=0
+  local orig_tcp pending gf_on=0
+  pending=$(uci -q changes zapret2) || return 1
+  [ -z "$pending" ] || { error "Завершите изменения zapret2 в LuCI."; return 1; }
+  backup_file /etc/config/zapret2 && cp /etc/config/zapret2 "$MENU_TMPDIR/bench.before" || return 1
   orig_tcp=$(uci -q get zapret2.config.NFQWS2_PORTS_TCP 2>/dev/null || true)
-  orig_udp=$(uci -q get zapret2.config.NFQWS2_PORTS_UDP 2>/dev/null || true)
-  orig_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
   printf '%s' "$orig_tcp" | grep -q '1024' && gf_on=1
 
   local tmp_blobs="${MENU_TMPDIR}/flowseal_blobs.lua"
@@ -3940,23 +4104,9 @@ _diag_bench_zapret2() {
   : > "$res_file"
 
   _bench_z2_restore() {
-    if [ -n "$orig_tcp" ]; then
-      uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$orig_tcp" 2>/dev/null || true
-    else
-      uci -q delete zapret2.config.NFQWS2_PORTS_TCP 2>/dev/null || true
-    fi
-    if [ -n "$orig_udp" ]; then
-      uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$orig_udp" 2>/dev/null || true
-    else
-      uci -q delete zapret2.config.NFQWS2_PORTS_UDP 2>/dev/null || true
-    fi
-    if [ -n "$orig_opt" ]; then
-      uci_set_val "zapret2.config.NFQWS2_OPT" "$orig_opt" 2>/dev/null || true
-    else
-      uci -q delete zapret2.config.NFQWS2_OPT 2>/dev/null || uci_set_val "zapret2.config.NFQWS2_OPT" "" 2>/dev/null || true
-    fi
-    uci commit zapret2 2>/dev/null || true
-    [ -x /etc/init.d/zapret2 ] && zapret2_apply_and_restart
+    pending=$(uci -q changes zapret2) || return 1
+    [ -z "$pending" ] || { error "Проверьте изменения UCI перед восстановлением."; return 1; }
+    atomic_copy "$MENU_TMPDIR/bench.before" /etc/config/zapret2 600 && zapret2_apply_and_restart
   }
   _bench_z2_trap() {
     trap - INT TERM HUP
@@ -3990,7 +4140,7 @@ _diag_bench_zapret2() {
       echo "${RED}init fail${NC}"
       continue
     elif [ "$rc" -ne 0 ]; then
-      echo "${YELLOW}parse fail${NC}"
+      echo "${YELLOW}Стратегия не применена${NC}"
       continue
     fi
     sleep 2
@@ -4027,13 +4177,17 @@ _diag_bench_zapret2() {
   fi
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
-    _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || true
+    _zapret2_apply_flowseal_bat "$best_bat" "$tmp_blobs" "$gf_on" 1 || {
+      error "Не удалось применить победителя. Восстанавливаю zapret2."
+      _bench_z2_restore || error "Проверьте восстановление zapret2."
+      trap '_on_signal' INT TERM HUP
+      return 1
+    }
     rm -f "${MENU_DIR}/z2_yt_orig.opt" "${MENU_DIR}/z2_yt_mode" "${MENU_DIR}/z2_yt_observe" "${MENU_DIR}/z2_yt_watchdog" 2>/dev/null || true
     info "Применена стратегия zapret2: ${best_strat}"
   else
     [ "$best_score" -le 0 ] && warn "Ни одна стратегия не прошла проверку."
-    _bench_z2_restore
-    info "Восстановлен исходный конфиг zapret2."
+    _bench_z2_restore && info "Восстановлен исходный конфиг zapret2." || error "Проверьте восстановление zapret2."
   fi
   trap '_on_signal' INT TERM HUP
 }
@@ -4139,7 +4293,8 @@ diag_auto_benchmark() {
       set_conf_var "$tmp_conf" IPV6_ENABLED "$ipv6_val" 0 &&
       keep_openwrt_settings "$orig_bak" "$tmp_conf" &&
       sync_blobs_and_lua_for_conf "$tmp_conf" "$ver" &&
-      atomic_copy "$tmp_conf" "$conf" 600 && service_restart "$init_s" || {
+      strategy_check "$ver" "$tmp_conf" 1 &&
+      atomic_copy "$tmp_conf" "$conf" 600 && restart_checked "$init_s" "$ver" || {
         warn "Не запущена стратегия $s, результат не учитывается."
         continue
       }
@@ -4177,19 +4332,20 @@ diag_auto_benchmark() {
   fi
   echo
   if [ "$best_score" -gt 0 ] && [ -n "$best_strat" ] && [ -f "$best_conf" ] && confirm_yes "Оставить лучшую стратегию (${best_strat}: ${best_score}/${total})?"; then
-    atomic_copy "$best_conf" "$conf" 600 || { _bench_restore_trap; }
     if [ "$had_rkn" -eq 1 ]; then
       local ldir rkn_p
       ldir=$(nfqws_lists_dir "$ver")
       rkn_p="${ldir}/rkn.list"
-      if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$conf" 2>/dev/null; then
-        if grep -qE '^MODE_LIST="' "$conf" 2>/dev/null; then
-          sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$conf" 2>/dev/null || true
-          grep -q "rkn.list" "$conf" 2>/dev/null && info "Восстановлена привязка rkn.list в MODE_LIST."
+      if [ -f "$rkn_p" ] && ! grep -q "rkn.list" "$best_conf" 2>/dev/null; then
+        if grep -qE '^MODE_LIST="' "$best_conf" 2>/dev/null; then
+          sed -i "s|^MODE_LIST=\"|MODE_LIST=\"--hostlist=${rkn_p} |" "$best_conf" 2>/dev/null || true
+          grep -q "rkn.list" "$best_conf" 2>/dev/null && info "Восстановлена привязка rkn.list в MODE_LIST."
         fi
       fi
     fi
-    sync_blobs_and_lua_for_conf "$conf" "$ver" && service_restart "$init_s" || {
+    sync_blobs_and_lua_for_conf "$best_conf" "$ver" &&
+      strategy_check "$ver" "$best_conf" 1 &&
+      atomic_copy "$best_conf" "$conf" 600 && restart_checked "$init_s" "$ver" || {
       error "Не удалось применить победителя. Возвращаю исходный конфиг."
       _bench_restore_trap
     }
@@ -4398,7 +4554,9 @@ _yt_apply_custom_profile() {
 
   # 1) nfqws2-keenetic
   if [ -f "$n2_conf" ]; then
-    backup_file "$n2_conf" || return 1
+    local live_conf="$n2_conf"
+    n2_conf="$MENU_TMPDIR/yt.conf"
+    cp "$live_conf" "$n2_conf" || return 1
     if grep -q '# BEGIN nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null && grep -q '# END nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu YT-Fix/,/# END nfqws-menu YT-Fix/d' "$n2_conf"
     fi
@@ -4433,8 +4591,7 @@ EOF
       if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
+
     elif [ "$mode" = "nofake" ]; then
       [ -s "$n2_conf" ] && printf '\n' >> "$n2_conf"
       cat >> "$n2_conf" <<'EOF'
@@ -4453,8 +4610,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=1,midsld,sniext+1"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
+
     elif [ "$mode" = "wssize" ]; then
       mkdir -p /etc/nfqws2/lists
       [ -s /etc/nfqws2/lists/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/ggc.list" /etc/nfqws2/lists/ggc.list 2>/dev/null || : > /etc/nfqws2/lists/ggc.list
@@ -4479,8 +4635,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=midsld"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
+
     elif [ "$mode" = "circular_lite" ]; then
       local yt_blob="fake_default_tls" yt_blob_def=""
       mkdir -p /etc/nfqws2/blobs /etc/nfqws2/lists /etc/nfqws2/lua
@@ -4517,8 +4672,7 @@ EOF
       if [ -s /etc/nfqws2/lua/zapret-auto.lua ] && ! grep -q 'zapret-auto.lua' "$n2_conf" 2>/dev/null; then
         sed -i 's|^NFQWS_BASE_ARGS="|NFQWS_BASE_ARGS="--lua-init=@/etc/nfqws2/lua/zapret-auto.lua |' "$n2_conf" 2>/dev/null || true
       fi
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
+
     elif [ "$mode" = "googlevideo_ws" ]; then
       mkdir -p /etc/nfqws2/lua
       [ -s /etc/nfqws2/lua/wssize-compensate.lua ] || { download_file "${OPENWRT_RAW_BASE}/wssize-compensate.lua" /etc/nfqws2/lua/wssize-compensate.lua 2>/dev/null && chmod 0644 /etc/nfqws2/lua/wssize-compensate.lua || true; }
@@ -4549,8 +4703,7 @@ ${n2_ws_desync}--in-range=x --out-range=a
 --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
+
     elif [ "$mode" = "zero64" ]; then
       mkdir -p /etc/nfqws2/lists
       [ -f /etc/nfqws2/lists/exclude.list ] || : > /etc/nfqws2/lists/exclude.list
@@ -4569,12 +4722,15 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --lua-desync=multidisorder:pos=midsld"
 # END nfqws-menu YT-Fix
 EOF
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
-    else
-      service_restart /etc/init.d/nfqws2-keenetic || return 1
-      applied=1
     fi
+    strategy_check 2 "$n2_conf" 0 || return $?
+    cp "$live_conf" "$MENU_TMPDIR/yt.before" && backup_file "$live_conf" && atomic_copy "$n2_conf" "$live_conf" 600 || return 1
+    if ! restart_checked /etc/init.d/nfqws2-keenetic 2; then
+      atomic_copy "$MENU_TMPDIR/yt.before" "$live_conf" 600 && restart_checked /etc/init.d/nfqws2-keenetic 2 || error "Сбой отката."
+      error "Не удалось запустить nfqws2. Проверьте резервную копию."
+      return 1
+    fi
+    applied=1
   fi
 
   # 2) zapret2 (UCI)
@@ -4583,7 +4739,7 @@ EOF
     command -v uci >/dev/null 2>&1 || { error "zapret2 обнаружен, но утилита uci недоступна. PATH=$PATH"; return 1; }
     uci -q get zapret2.config >/dev/null 2>&1 || { error "Не читается секция zapret2.config в /etc/config/zapret2."; return 1; }
     [ -x /etc/init.d/zapret2 ] || { error "Конфигурация zapret2 есть, но /etc/init.d/zapret2 отсутствует или не исполняется."; return 1; }
-    backup_file /etc/config/zapret2 || { error "Не создан бэкап zapret2."; return 1; }
+    local yt_keep=0
     if [ "$mode" = "off" ]; then
       if [ -f "$z2_bak" ]; then
         base_opt=$(cat "$z2_bak" 2>/dev/null || true)
@@ -4597,21 +4753,17 @@ EOF
         else
           base_opt=$(_z2_strip_yt_watchdog_opt "$base_opt")
         fi
-        uci_set_val "zapret2.config.NFQWS2_OPT" "$base_opt" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
-        case "$base_opt" in
-          *wssize_fixer*|*wssize_compensate*) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; } ;;
-          *) uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; } ;;
-        esac
-        uci commit zapret2 || { error "Не удалось сохранить UCI zapret2."; return 1; }
+        case "$base_opt" in *wssize_fixer*|*wssize_compensate*) yt_keep=443 ;; esac
+        checked_z2 "$base_opt" "$yt_keep" 0 || return $?
         rm -f "$z2_bak" "${MENU_DIR}/z2_yt_mode" 2>/dev/null || true
-        zapret2_apply_and_restart || { error "Не удалось перезапустить zapret2."; return 1; }
         applied=1
       fi
     else
+      local save_orig=0
       if [ ! -f "$z2_bak" ]; then
         cur_opt=$(uci -q get zapret2.config.NFQWS2_OPT 2>/dev/null || true)
-        mkdir -p "$MENU_DIR"
-        printf '%s' "$cur_opt" > "$z2_bak" || { error "Не удалось сохранить исходный профиль."; return 1; }
+        mkdir -p "$MENU_DIR" || return 1
+        save_orig=1
       else
         cur_opt=$(cat "$z2_bak" 2>/dev/null || true)
       fi
@@ -4621,10 +4773,10 @@ EOF
         printf 'googlevideo.com\ngvt1.com\nyoutube.com\nyoutu.be\nytimg.com\nggpht.com\n' > /opt/zapret2/ipset/zapret-hosts-google.txt
       fi
       if [ "$mode" = "circular" ]; then
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+        yt_keep=0
         block="--new --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --out-range=-s34228 --in-range=-s5556 --lua-desync=circular:fails=2:time=60:retrans=2:nld=2:reset --in-range=x --payload=tls_client_hello --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=1 --lua-desync=hostfakesplit:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=2 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=www.google.com:strategy=3 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=www.google.com:strategy=4 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=1:host=gpb.ru:strategy=5 --lua-desync=hostfakesplit:ip_id=zero:tcp_ts=-600000:tcp_ts_up:repeats=2:host=gpb.ru:strategy=6:final --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "circular_lite" ]; then
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+        yt_keep=0
         local z2_blob="fake_default_tls" z2_blob_def=""
         mkdir -p /opt/zapret2/files/fake
         if [ ! -s /opt/zapret2/files/fake/tls_clienthello_www_google_com.bin ]; then
@@ -4638,7 +4790,7 @@ EOF
       elif [ "$mode" = "wssize" ]; then
         [ -s /opt/zapret2/ipset/ggc.list ] || download_file "https://raw.githubusercontent.com/rock12/nfqws-menu-openwrt/openwrt-reliability/ggc.list" /opt/zapret2/ipset/ggc.list 2>/dev/null || : > /opt/zapret2/ipset/ggc.list
         [ -f /opt/zapret2/ipset/zapret-ip-exclude.txt ] || : > /opt/zapret2/ipset/zapret-ip-exclude.txt
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+        yt_keep=443
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --in-range=a --out-range=a --lua-desync=wssize_fixer:wsize=1:scale=1 --in-range=x --out-range=a --payload=tls_client_hello --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "googlevideo_ws" ]; then
         local z2_ws_init="" z2_ws_desync=""
@@ -4654,18 +4806,18 @@ EOF
           z2_ws_init="${z2_ws_init}--lua-init=@/opt/zapret2/lua/wssize-compensate.lua "
           z2_ws_desync="${z2_ws_desync}--in-range=a --out-range=a --lua-desync=wssize_compensate "
         fi
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+        yt_keep=443
         block="--new --name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=all ${z2_ws_desync}--in-range=x --out-range=a --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld"
       elif [ "$mode" = "zero64" ]; then
         if [ -f "${MENU_DIR}/z2_yt_observe" ] || [ -f "${MENU_DIR}/z2_yt_watchdog" ]; then
-          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "443" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+          yt_keep=443
         else
-          uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+          yt_keep=0
         fi
         local z2_zero_def="--blob=zero64:0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000 "
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld --new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=fake:blob=zero64:badsum:repeats=1:ip_id=rnd --lua-desync=multidisorder:pos=midsld"
       else
-        uci_set_val "zapret2.config.NFQWS2_PORTS_TCP_KEEPALIVE" "0" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
+        yt_keep=0
         block="--new --filter-tcp=443 --filter-l7=tls --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --payload=tls_client_hello --lua-desync=multidisorder:pos=1,midsld,sniext+1 --new --filter-udp=443 --hostlist=/opt/zapret2/ipset/zapret-hosts-google.txt --hostlist-domains=googlevideo.com,gvt1.com --hostlist-exclude=/opt/zapret2/ipset/zapret-hosts-user-exclude.txt --lua-desync=drop"
       fi
       local blobs rest_opt new_opt flat_opt
@@ -4712,9 +4864,14 @@ EOF
       else
         new_opt=$(_z2_strip_yt_watchdog_opt "$new_opt")
       fi
-      uci_set_val "zapret2.config.NFQWS2_OPT" "$new_opt" || { error "Ошибка записи параметров UCI zapret2."; return 1; }
-      uci commit zapret2 || { error "Не удалось сохранить UCI zapret2."; return 1; }
-      zapret2_apply_and_restart || { error "UCI сохранена, но не удалось синхронизировать или перезапустить zapret2."; return 1; }
+      if [ "$save_orig" = 1 ]; then
+        printf '%s' "$cur_opt" > "$z2_bak" || { error "Не удалось сохранить исходный профиль."; return 1; }
+      fi
+      checked_z2 "$new_opt" "$yt_keep" 0 || {
+        local apply_rc=$?
+        if [ "$save_orig" = 1 ] && [ "$apply_rc" = 3 ]; then rm -f "$z2_bak"; fi
+        return "$apply_rc"
+      }
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode" || return 1
       applied=1
     fi
@@ -6129,23 +6286,25 @@ menu_youtube_ggc_fix() {
     printf "  Зарубежные GGC через WARP:       %s\n" "$warp_ggc_st"
     printf "  IPv6 в LAN (RA/DHCPv6):          %s\n" "$lan6_st"
     printf "  DoH (https-dns-proxy):           %s\n\n" "$doh_st"
-    echo "  1) Блокировка QUIC (UDP/443 → reject, если на ПК/ТВ не переключается на TCP; на телефонах лучше НЕ включать)"
-    echo "  2) Проверить GGC-кэши (rr*.googlevideo.com) и отсечь мёртвые (NXDOMAIN)"
-    echo "  3) Добавить зависший GGC-домен в NXDOMAIN вручную"
-    echo "  4) Проверить списки googlevideo.com + gvt1.com в zapret2 / nfqws2"
-    echo "  5) Очистить заблокированные GGC-кэши (сбросить NXDOMAIN)"
-    echo "  6) YouTube Видео: усиленный автоподбор (Circular hostfakesplit)"
-    echo "  7) YouTube: лёгкий режим без фейков (multidisorder + drop QUIC)"
-    echo "  8) YouTube Видео: против резания 16–20 КБ (WSSize)"
-    echo "  9) YouTube Видео: умный автоподбор (Circular Lite + Google blob) [Рекомендуется]"
-    echo " 10) Отключить кастомный профиль YouTube (откат)"
-    echo " 11) Отключить/включить IPv6 в LAN (RA/DHCPv6 — фикс обрывов на Smart TV)"
-    echo " 12) Включить/выключить автонаблюдатель YouTube CDN (yt-cdn-observe.lua)"
-    echo " 13) Fail-fast для зависших GGC: таймер 300/500/750/1000мс или автоподбор (tls-watchdog)"
-    echo " 14) Блокировка мёртвых GGC IP через nftables (TCP RST, 99-ggc-block.nft)"
-    echo " 15) Профиль GooglevideoWS (wssize-compensate + wssize-retry из Flowseal 2.0)"
-    echo " 16) Профиль YouTube Zero64 (64B нулевой фейк + badsum + multidisorder)"
-    echo " 17) Зарубежные кэши через WARP (маршруты GGC + watchdog автозамены endpoint)"
+    cat <<'END_YT'
+  1) Блокировка QUIC (UDP/443)
+  2) Проверить GGC и отсечь мёртвые
+  3) Заблокировать GGC-домен
+  4) Проверить списки YouTube
+  5) Сбросить NXDOMAIN
+  6) Circular
+  7) Лёгкий режим + блок QUIC
+  8) WSSize
+  9) Circular Lite + Google blob
+ 10) Вернуть исходный профиль
+ 11) IPv6 в LAN
+ 12) Наблюдатель CDN
+ 13) Таймер GGC (tls-watchdog)
+ 14) Блокировка GGC IP (nftables)
+ 15) GooglevideoWS
+ 16) Zero64
+ 17) GGC через WARP
+END_YT
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -7924,8 +8083,8 @@ _sync_extra_assets() {
         [ -z "$old" ] || [ "$(file_sha256 "$ldir/$lst" 2>/dev/null || true)" = "$old" ] || continue
         if download_file "${RAW_BASE}/strategies/lists/${lst}" "$tmp" && [ -s "$tmp" ] && ! grep -qi '<html' "$tmp" 2>/dev/null; then
           new=$(file_sha256 "$tmp" 2>/dev/null || true)
-          if [ -n "$new" ] && [ "$new" != "$(file_sha256 "$ldir/$lst" 2>/dev/null || true)" ]; then
-            backup_file "$ldir/$lst" && atomic_copy "$tmp" "$ldir/$lst" 644 && info "Обновлён список nfqws${v}: ${lst}" || rc=1
+          if [ -n "$old" ] && [ -n "$new" ] && [ "$new" != "$(file_sha256 "$ldir/$lst" 2>/dev/null || rc=1)" ]; then
+            backup_file "$ldir/$lst" && atomic_copy "$tmp" "$ldir/$lst" 644 && info "Обновлён список nfqws${v}: ${lst}" || { rc=1; continue; }
           fi
           atomic_copy "$tmp" "$cache" 600 || true
         fi
@@ -7941,8 +8100,8 @@ _sync_extra_assets() {
       [ -z "$old" ] || [ "$(file_sha256 "/opt/zapret2/lua/$lst" 2>/dev/null || true)" = "$old" ] || continue
       if download_file "${OPENWRT_RAW_BASE}/${lst}" "$tmp" && [ -s "$tmp" ] && ! grep -qi '<html' "$tmp" 2>/dev/null; then
         new=$(file_sha256 "$tmp" 2>/dev/null || true)
-        if [ -n "$new" ] && [ "$new" != "$(file_sha256 "/opt/zapret2/lua/$lst" 2>/dev/null || true)" ]; then
-          backup_file "/opt/zapret2/lua/$lst" && atomic_copy "$tmp" "/opt/zapret2/lua/$lst" 644 && info "Обновлён Lua (OpenWrt): ${lst}" || rc=1
+        if [ -n "$old" ] && [ -n "$new" ] && [ "$new" != "$(file_sha256 "/opt/zapret2/lua/$lst" 2>/dev/null || rc=1)" ]; then
+          backup_file "/opt/zapret2/lua/$lst" && atomic_copy "$tmp" "/opt/zapret2/lua/$lst" 644 && info "Обновлён Lua (OpenWrt): ${lst}" || { rc=1; continue; }
         fi
         atomic_copy "$tmp" "$cache" 600 || true
       fi
@@ -8170,6 +8329,17 @@ show_installed() {
   [ "$any" -eq 0 ] && printf "  %s\n" "${DIM}${LBL_NONE}${NC}"
 }
 
+menu_columns() {
+  local width="${COLUMNS:-}"
+  if [ -t 1 ] && [ -z "$width" ]; then width=$(stty size 2>/dev/null | awk '{print $2}'); fi
+  case "$width" in ''|*[!0-9]*) width=0 ;; esac
+  if [ -t 1 ] && [ "$width" -ge 72 ] && [ "${TERM:-}" != dumb ]; then
+    awk 'NR<=13 {left[NR]=$0; next} {printf "%s\033[37G%s\n",left[NR-13],$0}'
+  else
+    cat
+  fi
+}
+
 draw_menu() {
   [ -t 1 ] && printf '\033[2J\033[3J\033[H'
   printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
@@ -8186,41 +8356,65 @@ draw_menu() {
   fi
 
   show_installed
-  if [ "$UI_LANG" = "en" ]; then
-    printf '%s\n' "${YELLOW}[::]  INSTALL & SYSTEM${NC}"
-    printf "      1.  Install NFQWS / NFQWS2 / Web / DoH\n"
-    printf "      2.  zapret2 + LuCI & Flowseal strategies\n"
-    printf "      3.  %-22s  4.  %s\n" "apk keys (OWrt25)" "OpenWrt mirrors (opkg/apk)"
-    printf '%s\n' "${YELLOW}[::]  STRATEGIES, LISTS & YOUTUBE${NC}"
-    printf "      5.  Select strategy (nfqws / nfqws2)\n"
-    printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / No-Fake)\n"
-    printf "      7.  %-22s  8.  %s\n" "Game Filter (1024-65535)" "Update IPSet List"
-    printf "      9.  %-22s  10. %s\n" "Download rkn.list (125k+)" "DoT/DoH bypass"
-    printf "      11. %-22s  12. %s\n" "Change fake:blob" "Update hosts (+ YT thumbs)"
-    printf '%s\n' "${YELLOW}[::]  CHECK & BENCHMARK${NC}"
-    printf "      13. Check sites, YouTube CDN & auto-benchmark\n"
-    printf '%s\n' "${YELLOW}[::]  UTILITIES${NC}"
-    printf "      14. %-22s  15. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
-    printf "      16. %-22s  17. %s\n" "dpi-detector" "AmneziaWG"
+  if [ "$UI_LANG" = en ]; then
+    menu_columns <<'END_MENU'
+  1) Install nfqws / nfqws2
+  2) zapret2 + LuCI / Flowseal
+  3) apk keys
+  4) OpenWrt mirrors
+  5) nfqws strategies
+  6) YouTube / GGC
+  7) Game Filter
+  8) Update IPSet
+  9) Download rkn.list
+ 10) DoT / DoH
+ 11) Blobs
+ 12) Update hosts
+ 13) Site tests / selection
+ 14) warpscout
+ 15) TG WS Proxy
+ 16) dpi-detector
+ 17) AmneziaWG
+ 18) Check configurations
+ 19) Last report
+ 20) DNS over HTTPS
+ 21) Service
+ 22) Upgrade packages
+ 23) Language
+ 24) Remove packages
+ 25) Menu and updates
+  0) Exit
+END_MENU
   else
-    printf '%s\n' "${YELLOW}[::]  УСТАНОВКА И СИСТЕМА${NC}"
-    printf "      1.  Установка NFQWS / NFQWS2 / Web / DoH\n"
-    printf "      2.  zapret2 + LuCI и стратегии Flowseal\n"
-    printf "      3.  %-22s  4.  %s\n" "Ключи apk (OWrt25)" "Зеркала OpenWrt (opkg/apk)"
-    printf '%s\n' "${YELLOW}[::]  СТРАТЕГИИ, СПИСКИ И YOUTUBE${NC}"
-    printf "      5.  Выбор стратегии (nfqws / nfqws2)\n"
-    printf "      6.  Fix YouTube (GGC / QUIC / Circular / WSSize / Без fake)\n"
-    printf "      7.  %-22s  8.  %s\n" "Game Filter (1024-65535)" "Обновить IPSet List"
-    printf "      9.  %-22s  10. %s\n" "Загрузить rkn.list (125k+)" "Обход блокировки DoT/DoH"
-    printf "      11. %-22s  12. %s\n" "Смена активных fake:blob" "Обновление hosts (+ превью YT)"
-    printf '%s\n' "${YELLOW}[::]  ПРОВЕРКА И АВТОПОДБОР${NC}"
-    printf "      13. Тест сайтов, YouTube CDN и автоподбор стратегий\n"
-    printf '%s\n' "${YELLOW}[::]  УТИЛИТЫ${NC}"
-    printf "      14. %-22s  15. %s\n" "warpscout (WARP/WG)" "TG WS Proxy"
-    printf "      16. %-22s  17. %s\n" "dpi-detector" "AmneziaWG"
+    menu_columns <<'END_MENU'
+  1) Установка nfqws / nfqws2
+  2) zapret2 + LuCI / Flowseal
+  3) Ключи apk
+  4) Зеркала OpenWrt
+  5) Стратегии nfqws / nfqws2
+  6) YouTube / GGC
+  7) Game Filter
+  8) Обновить IPSet
+  9) Загрузить rkn.list
+ 10) DoT / DoH
+ 11) Блобы
+ 12) Обновить hosts
+ 13) Тест сайтов / автоподбор
+ 14) warpscout
+ 15) TG WS Proxy
+ 16) dpi-detector
+ 17) AmneziaWG
+ 18) Проверить конфигурации
+ 19) Последний отчёт
+ 20) DNS over HTTPS
+ 21) Сервис
+ 22) Обновить пакеты
+ 23) Язык
+ 24) Удалить пакеты
+ 25) Меню и автообновления
+  0) Выход
+END_MENU
   fi
-  printf '%s\n' "${YELLOW}[::]  ${LBL_SEC_SVC} [S]  |  Language: RU|EN [77]${NC}"
-  printf "      88. %s  |  99. %s  |  00. %s\n" "$LBL_M88" "$LBL_M99" "$LBL_M00"
 }
 
 # ---------------------------------------------------------------------------
@@ -8282,12 +8476,14 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   15, tgws       Запуск TG WS Proxy (алиас: tg)
   16, dpi        Запуск dpi-detector (алиас: dpi-detector)
   17, awg        Установка AmneziaWG (Slava-Shchipunov/awg-openwrt)
-  hdp, doh-proxy Настройка DNS over HTTPS (https-dns-proxy)
-  S              Сервисные утилиты
-  u, U           Обновить пакеты
-  77             Смена языка интерфейса (RU / EN)
-  88             Удаление пакетов
-  99             Очистить кэш / обновить скрипт
+  18, check      Проверить текущие конфигурации
+  19, report     Последний отчёт
+  20, hdp, doh-proxy Настройка DNS over HTTPS (https-dns-proxy)
+  21, S              Сервисные утилиты
+  22, u, U           Обновить пакеты
+  23, 77             Смена языка интерфейса (RU / EN)
+  24, 88             Удаление пакетов
+  25, 99             Очистить кэш / обновить скрипт
   -h, help       Эта справка
 EOF
 }
@@ -8312,12 +8508,14 @@ dispatch_choice() {
     15|tgws|tg)          run_tgws ;;
     16|dpi|dpi-detector) run_dpi_detector ;;
     17|awg)              run_awg_install ;;
-    hdp|doh-proxy)       menu_doh_proxy ;;
-    S|s)             menu_service ;;
-    77)              menu_change_language ;;
-    88)              menu_remove ;;
-    99)              menu_update_self ;;
-    u|U)             pkg_update ;;
+    18|check) check_current ;;
+    19|report) [ -f /tmp/nfqws-diagnosis.txt ] && [ ! -L /tmp/nfqws-diagnosis.txt ] && cat /tmp/nfqws-diagnosis.txt || warn "Нет отчёта. Запустите пункт 18." ;;
+    20|hdp|doh-proxy)       menu_doh_proxy ;;
+    21|S|s)             menu_service ;;
+    23|77)              menu_change_language ;;
+    24|88)              menu_remove ;;
+    25|99)              menu_update_self ;;
+    22|u|U)             pkg_update ;;
     0|00|q|exit)     return 2 ;;
     *)               warn "Неизвестный пункт: $1"; return 1 ;;
   esac
@@ -8345,7 +8543,7 @@ while :; do
   rc=$?
   [ "$rc" -eq 2 ] && break
   case "$main_choice" in
-    1|2|3|4|6|7|8|10|11|12|13|14|15|16|S|s|77|88|99|nfqws|hdp|doh-proxy|z2|zapret2|apk-fix|sigfix|mirrors|mirror|yt|youtube|game|gamefilter|ipset|doh|blob|hosts|diag|test|warpscout|warp|tgws|tg|dpi|dpi-detector) ;;
+    20|21|23|24|25|1|2|3|4|6|7|8|10|11|12|13|14|15|16|S|s|77|88|99|nfqws|hdp|doh-proxy|z2|zapret2|apk-fix|sigfix|mirrors|mirror|yt|youtube|game|gamefilter|ipset|doh|blob|hosts|diag|test|warpscout|warp|tgws|tg|dpi|dpi-detector) ;;
     *) pause ;;
   esac
 done
