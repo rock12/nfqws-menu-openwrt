@@ -1373,7 +1373,7 @@ zapret2_install() {
     if [ "$PKG_MGR" = "apk" ]; then
       apk add "$tmp_luci" || rc_luci=$?
     else
-      opkg install "$tmp_luci" || rc_luci=$?
+      opkg_wait && opkg install "$tmp_luci" || rc_luci=$?
     fi
     rm -f "$tmp_luci" 2>/dev/null || true
     [ "$rc_luci" -ne 0 ] && warn "Не удалось установить luci-app-zapret2 (возможно, отсутствует LuCI) — сам zapret2 установлен."
@@ -2117,7 +2117,7 @@ zapret2_edit_lists() {
 menu_apk_sig_fix() {
   local p prof=/etc/profile pmc=/usr/libexec/package-manager-call rc=0
   [ "$PKG_MGR" = apk ] || { info "Для opkg используйте настройку репозитория при установке."; pause; return 0; }
-  if grep -q '^# BEGIN nfqws-menu apk-fix$' "$prof"; then
+  if grep -q '^# BEGIN nfqws-menu apk-fix$' "$prof" 2>/dev/null; then
     warn "Обнаружена старая обёртка apk, отключающая проверку доверия."
     if confirm_no "Удалить только помеченный блок nfqws-menu из /etc/profile?"; then
       awk '/^# BEGIN nfqws-menu apk-fix$/ {if (started++) exit 1; skip=1}
@@ -7473,7 +7473,7 @@ stage_z2_release() {
   : > "$MENU_TMPDIR/z2.next" || return 1
   rm -f "$dir/version"
   for file in "zapret2_$arch.$ext" "luci-app-zapret2.$ext"; do
-    idx=$(jsonfilter -i "$json" -e '@.assets[*].name' | awk -v file="$file" '$0==file {print NR-1}')
+    idx=$(jsonfilter -i "$json" -e '@.assets[*].name' | awk -v file="$file" '$0==file {print NR-1; exit}')
     case "$idx" in ''|*[!0-9]*) warn "Нет файла $file"; return 1 ;; esac
     digest=$(jsonfilter -i "$json" -e "@.assets[$idx].digest")
     digest=${digest#sha256:}
@@ -7546,7 +7546,7 @@ upgrade_openwrt_feeds() {
 _sync_extra_assets() {
   local v bdir ldir f bname exp cur tmp="$MENU_TMPDIR/asset.next" lst cache old new rc=0
   for v in 1 2; do
-    bdir="/etc/nfqws$([ "$v" = 2 ] && echo 2)/blobs"
+    bdir=$(nfqws_blobs_dir "$v")
     if [ -d "$bdir" ] && [ -s "$BLOBS_SUMS_CACHE" ]; then
       for f in "$bdir/"*.bin; do
         [ -f "$f" ] || continue
@@ -7564,12 +7564,12 @@ _sync_extra_assets() {
         fi
       done
     fi
-    ldir="/etc/nfqws$([ "$v" = 2 ] && echo 2)/lists"
+    ldir=$(nfqws_lists_dir "$v")
     if [ -d "$ldir" ]; then
       mkdir -p "$CACHE_DIR/nfqws-lists" 2>/dev/null || true
       for lst in ipset.list ipset_exclude.list google.list; do
         [ -f "$ldir/$lst" ] || continue
-        cache="$CACHE_DIR/nfqws-lists/$lst"
+        cache="$CACHE_DIR/nfqws-lists/nfqws${v}-${lst}"
         old=$(file_sha256 "$cache" 2>/dev/null || true)
         [ -z "$old" ] || [ "$(file_sha256 "$ldir/$lst" 2>/dev/null || true)" = "$old" ] || continue
         if download_file "${RAW_BASE}/strategies/lists/${lst}" "$tmp" && [ -s "$tmp" ] && ! grep -qi '<html' "$tmp" 2>/dev/null; then
@@ -7716,7 +7716,7 @@ menu_update_self() {
         if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
           local sums="$MENU_TMPDIR/menu.sums" expected
           download_file "$OPENWRT_RAW_BASE/SHA256SUMS" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
-          expected=$(awk '$2=="nfqws-menu.sh" {print $1; exit}' "$sums")
+          expected=$(awk '{f=$2; sub(/^\*/,"",f); if (f=="nfqws-menu.sh") {print $1; exit}}' "$sums")
           [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
         else
           confirm_no "Пользовательский URL без проверки SHA256. Продолжить?" || continue

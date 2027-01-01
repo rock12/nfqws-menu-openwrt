@@ -1,5 +1,9 @@
 #!/bin/sh
 set -eu
+if [ -z "${1:-}" ]; then
+  echo "Usage: $0 <upstream-dir> [flow-dir]" >&2
+  exit 2
+fi
 d=$(mktemp -d ./compat.XXXXXX)
 trap 'rm -rf "$d"' EXIT
 MENU_TMPDIR=$d
