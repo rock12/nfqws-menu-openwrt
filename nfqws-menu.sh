@@ -7715,7 +7715,7 @@ menu_update_self() {
         fi
         if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
           local sums="$MENU_TMPDIR/menu.sums" expected
-          download_file "$OPENWRT_RAW_BASE/SHA256SUMS" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
+          download_file "${OPENWRT_RAW_BASE}/SHA256SUMS?t=$(date +%s)" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
           expected=$(awk '{f=$2; sub(/^\*/,"",f); if (f=="nfqws-menu.sh") {print $1; exit}}' "$sums")
           [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
         else
