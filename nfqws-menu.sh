@@ -2414,7 +2414,14 @@ sync_blobs_and_lua_for_conf() {
       lname=$(basename "$lpath")
       if [ ! -s "$lpath" ]; then
         info "Загрузка Lua: $lname"
-        download_file "$RAW_BASE/strategies/lua/$lname" "$lpath" || return 1
+        case "$lname" in
+          quic-upgrade.lua|tls-watchdog.lua|yt-cdn-observe.lua|wssize-compensate.lua|wssize-retry.lua)
+            download_file "${OPENWRT_RAW_BASE}/${lname}" "$lpath" || download_file "$RAW_BASE/strategies/lua/$lname" "$lpath" || return 1
+            ;;
+          *)
+            download_file "$RAW_BASE/strategies/lua/$lname" "$lpath" || return 1
+            ;;
+        esac
       fi
     done
   fi
@@ -7411,13 +7418,17 @@ sync_catalog() {
 }
 
 sync_flow_lists() {
-  local name next="$MENU_TMPDIR/list.next" cache dst old new pair rc=0
+  local name next="$MENU_TMPDIR/list.next" cache dst old new pair url rc=0
   mkdir -p "$CACHE_DIR/flowseal" || return 1
-  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt; do
+  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt .service/ipset-service.txt:cust4.txt; do
     name=${pair%%:*}
     dst="/opt/zapret2/ipset/${pair#*:}"
-    cache="$CACHE_DIR/flowseal/$name"
-    if ! download_file "$FLOWSEAL_RAW/lists/$name" "$next" ||
+    cache="$CACHE_DIR/flowseal/${name##*/}"
+    case "$name" in
+      .service/*) url="$FLOWSEAL_RAW/$name" ;;
+      *)          url="$FLOWSEAL_RAW/lists/$name" ;;
+    esac
+    if ! download_file "$url" "$next" ||
        ! awk 'length>512 || /[^a-zA-Z0-9._:^*\/-]/ {exit 1} /[a-zA-Z0-9]/ {n++} END {if (!n) exit 1}' "$next"; then
       warn "Не прошёл проверку $name"; rc=1; continue
     fi
@@ -7532,6 +7543,64 @@ upgrade_openwrt_feeds() {
     apk) apk add --upgrade "$@" ;;
   esac
 }
+_sync_extra_assets() {
+  local v bdir ldir f bname exp cur tmp="$MENU_TMPDIR/asset.next" lst cache old new rc=0
+  for v in 1 2; do
+    bdir="/etc/nfqws$([ "$v" = 2 ] && echo 2)/blobs"
+    if [ -d "$bdir" ] && [ -s "$BLOBS_SUMS_CACHE" ]; then
+      for f in "$bdir/"*.bin; do
+        [ -f "$f" ] || continue
+        bname=${f##*/}
+        exp=$(awk -v n="$bname" '$2==n {print $1; exit}' "$BLOBS_SUMS_CACHE" 2>/dev/null || true)
+        [ -n "$exp" ] || continue
+        cur=$(file_sha256 "$f" 2>/dev/null || true)
+        [ "$cur" != "$exp" ] || continue
+        if download_file "${RAW_BASE}/strategies/blobs/${bname}" "$tmp" &&
+           [ "$(file_sha256 "$tmp" 2>/dev/null || true)" = "$exp" ] &&
+           backup_file "$f" && atomic_copy "$tmp" "$f" 644; then
+          info "Обновлён blob nfqws${v}: ${bname}"
+        else
+          warn "Не удалось обновить blob ${bname}"; rc=1
+        fi
+      done
+    fi
+    ldir="/etc/nfqws$([ "$v" = 2 ] && echo 2)/lists"
+    if [ -d "$ldir" ]; then
+      mkdir -p "$CACHE_DIR/nfqws-lists" 2>/dev/null || true
+      for lst in ipset.list ipset_exclude.list google.list; do
+        [ -f "$ldir/$lst" ] || continue
+        cache="$CACHE_DIR/nfqws-lists/$lst"
+        old=$(file_sha256 "$cache" 2>/dev/null || true)
+        [ -z "$old" ] || [ "$(file_sha256 "$ldir/$lst" 2>/dev/null || true)" = "$old" ] || continue
+        if download_file "${RAW_BASE}/strategies/lists/${lst}" "$tmp" && [ -s "$tmp" ] && ! grep -qi '<html' "$tmp" 2>/dev/null; then
+          new=$(file_sha256 "$tmp" 2>/dev/null || true)
+          if [ -n "$new" ] && [ "$new" != "$(file_sha256 "$ldir/$lst" 2>/dev/null || true)" ]; then
+            backup_file "$ldir/$lst" && atomic_copy "$tmp" "$ldir/$lst" 644 && info "Обновлён список nfqws${v}: ${lst}" || rc=1
+          fi
+          atomic_copy "$tmp" "$cache" 600 || true
+        fi
+      done
+    fi
+  done
+  if [ -d /opt/zapret2/lua ]; then
+    mkdir -p "$CACHE_DIR/openwrt-lua" 2>/dev/null || true
+    for lst in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua tls-watchdog.lua yt-cdn-observe.lua; do
+      [ -f "/opt/zapret2/lua/$lst" ] || continue
+      cache="$CACHE_DIR/openwrt-lua/$lst"
+      old=$(file_sha256 "$cache" 2>/dev/null || true)
+      [ -z "$old" ] || [ "$(file_sha256 "/opt/zapret2/lua/$lst" 2>/dev/null || true)" = "$old" ] || continue
+      if download_file "${OPENWRT_RAW_BASE}/${lst}" "$tmp" && [ -s "$tmp" ] && ! grep -qi '<html' "$tmp" 2>/dev/null; then
+        new=$(file_sha256 "$tmp" 2>/dev/null || true)
+        if [ -n "$new" ] && [ "$new" != "$(file_sha256 "/opt/zapret2/lua/$lst" 2>/dev/null || true)" ]; then
+          backup_file "/opt/zapret2/lua/$lst" && atomic_copy "$tmp" "/opt/zapret2/lua/$lst" 644 && info "Обновлён Lua (OpenWrt): ${lst}" || rc=1
+        fi
+        atomic_copy "$tmp" "$cache" 600 || true
+      fi
+    done
+  fi
+  return "$rc"
+}
+
 sync_upstreams() (
   local lock=/tmp/nfqws-upstream.lock rc=0
   mkdir "$lock" 2>/dev/null || { warn "Синхронизация уже запущена."; exit 1; }
@@ -7540,6 +7609,7 @@ sync_upstreams() (
   [ "$(overlay_free_kb)" -ge 2048 ] || { error "Недостаточно места в overlay."; exit 1; }
   sync_catalog && info "Каталог NFQWS и кэш стратегий обновлены." || { error "Ошибка синхронизации NFQWS."; rc=1; }
   if [ -d /opt/zapret2/ipset ]; then sync_flow_lists || rc=1; fi
+  _sync_extra_assets || rc=1
   if pkg_is_installed zapret2; then stage_z2_release || rc=1; fi
   if [ -f "$MENU_DIR/auto-feeds" ]; then upgrade_openwrt_feeds || { error "Ошибка обновления NFQWS."; rc=1; }; fi
   [ "$rc" = 0 ] && date > "$CACHE_DIR/last-sync"
