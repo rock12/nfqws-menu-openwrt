@@ -81,6 +81,8 @@ menu_youtube_ggc_fix() {
  15) GooglevideoWS
  16) Zero64
  17) GGC через WARP
+ 18) Подобрать IP превью (i.ytimg.com → hosts)
+ 19) Подобрать IP Instagram (→ hosts)
 END_YT
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
@@ -297,6 +299,14 @@ EOF
         ;;
       17)
         menu_warp_ggc_routing
+        ;;
+      18)
+        hosts_pick_ytimg || true
+        pause
+        ;;
+      19)
+        hosts_pick_insta || true
+        pause
         ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;

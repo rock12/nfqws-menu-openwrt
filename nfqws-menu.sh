@@ -3465,6 +3465,178 @@ hosts_cleanup_dead_openwrt() {
   info "Удалено мёртвых записей: ${bad}, dnsmasq перезагружен."
 }
 
+hosts_pick_ytimg() {
+  if ! command -v curl >/dev/null 2>&1; then
+    error "Требуется curl."
+    return 1
+  fi
+  info "Поиск IPv4-адресов для i.ytimg.com (nslookup + DoH)..."
+  local ips_raw="${MENU_TMPDIR}/ytimg_ips.txt" best_ip="" best_t="999999" yip yres ycode yt
+  mkdir -p "$MENU_TMPDIR" 2>/dev/null || true
+  : > "$ips_raw"
+  {
+    {
+      nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
+      nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
+      nslookup i.ytimg.com 2>/dev/null || true
+      nslookup youtube.com 1.1.1.1 2>/dev/null || true
+      nslookup youtube.com 8.8.8.8 2>/dev/null || true
+      nslookup youtube.com 2>/dev/null || true
+    } | awk '
+      /^Server:/ { in_ans = 0; next }
+      /^Name:/   { in_ans = 1; next }
+      in_ans && /^Address/ {
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+        }
+      }
+    '
+    curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null | \
+      grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+      grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+    curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=youtube.com&type=A" 2>/dev/null | \
+      grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+      grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+  } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
+  if [ ! -s "$ips_raw" ]; then
+    error "Не удалось получить IPv4-адреса для i.ytimg.com."
+    return 1
+  fi
+  info "Проверка кандидатов по HTTPS + SNI (i.ytimg.com)..."
+  while IFS= read -r yip || [ -n "$yip" ]; do
+    [ -z "$yip" ] && continue
+    yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+      --connect-timeout 3 --max-time 6 \
+      --resolve "i.ytimg.com:443:${yip}" "https://i.ytimg.com/" 2>/dev/null || true)
+    ycode="${yres%% *}"
+    yt="${yres##* }"
+    case "$ycode" in
+      2??|3??|401|403|404)
+        printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$yip" "$ycode" "$yt"
+        if awk -v a="$yt" -v b="$best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+          best_t="$yt"
+          best_ip="$yip"
+        fi
+        ;;
+      *)
+        printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$yip" "${ycode:-000}"
+        ;;
+    esac
+  done < "$ips_raw"
+  if [ -z "$best_ip" ]; then
+    warn "Живые IP для i.ytimg.com не найдены."
+    return 1
+  fi
+  info "Лучший живой IP: ${best_ip} (${best_t}s)"
+  if confirm_yes "Закрепить ${best_ip} для i.ytimg.com (и i1..i9) в /etc/hosts?"; then
+    backup_file /etc/hosts || return 1
+    if grep -q '# BEGIN nfqws-menu ytimg' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu ytimg' /etc/hosts 2>/dev/null; then
+      sed -i '/# BEGIN nfqws-menu ytimg/,/# END nfqws-menu ytimg/d' /etc/hosts 2>/dev/null || true
+    fi
+    _ensure_trailing_newline /etc/hosts
+    {
+      echo "# BEGIN nfqws-menu ytimg"
+      echo "${best_ip} i.ytimg.com i1.ytimg.com i2.ytimg.com i3.ytimg.com i4.ytimg.com i5.ytimg.com i6.ytimg.com i7.ytimg.com i8.ytimg.com i9.ytimg.com"
+      echo "# END nfqws-menu ytimg"
+    } >> /etc/hosts
+    /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+    info "/etc/hosts обновлён, dnsmasq перезагружен!"
+  fi
+}
+
+hosts_pick_insta() {
+  if ! command -v curl >/dev/null 2>&1; then
+    error "Требуется curl."
+    return 1
+  fi
+  info "Поиск IPv4-адресов для Instagram (nslookup + DoH + известные пулы)..."
+  local ig_raw="${MENU_TMPDIR}/insta_ips.txt" ig_best="" ig_best_t="999999" ig_cdn="" ig_cdn_t="999999" yip yres ycode yt dom
+  mkdir -p "$MENU_TMPDIR" 2>/dev/null || true
+  : > "$ig_raw"
+  {
+    {
+      nslookup instagram.com 1.1.1.1 2>/dev/null || true
+      nslookup instagram.com 8.8.8.8 2>/dev/null || true
+      nslookup static.cdninstagram.com 1.1.1.1 2>/dev/null || true
+      nslookup scontent.cdninstagram.com 1.1.1.1 2>/dev/null || true
+    } | awk '
+      /^Server:/ { in_ans = 0; next }
+      /^Name:/   { in_ans = 1; next }
+      in_ans && /^Address/ {
+        for (i = 1; i <= NF; i++) {
+          if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+        }
+      }
+    '
+    for dom in instagram.com static.cdninstagram.com; do
+      curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=${dom}&type=A" 2>/dev/null | \
+        grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
+        grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
+    done
+    printf '%s\n' 57.144.244.34 57.144.248.34 157.240.9.174 57.144.244.192 57.144.244.128 31.13.66.63 31.13.67.20
+  } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ig_raw"
+
+  info "Проверка кандидатов по HTTPS + SNI (instagram.com)..."
+  while IFS= read -r yip || [ -n "$yip" ]; do
+    [ -z "$yip" ] && continue
+    yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+      --connect-timeout 3 --max-time 6 \
+      --resolve "instagram.com:443:${yip}" "https://instagram.com/" 2>/dev/null || true)
+    ycode="${yres%% *}"
+    yt="${yres##* }"
+    case "$ycode" in
+      2??|3??|401|403|404)
+        printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$yip" "$ycode" "$yt"
+        if awk -v a="$yt" -v b="$ig_best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+          ig_best_t="$yt"
+          ig_best="$yip"
+        fi
+        ;;
+      *)
+        printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$yip" "${ycode:-000}"
+        ;;
+    esac
+  done < "$ig_raw"
+  if [ -z "$ig_best" ]; then
+    warn "Живые IP для instagram.com не найдены (проверьте, что стратегия обхода TLS активна)."
+    return 1
+  fi
+  info "Проверка CDN-кандидатов (static.cdninstagram.com)..."
+  while IFS= read -r yip || [ -n "$yip" ]; do
+    [ -z "$yip" ] && continue
+    yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
+      --connect-timeout 3 --max-time 6 \
+      --resolve "static.cdninstagram.com:443:${yip}" "https://static.cdninstagram.com/" 2>/dev/null || true)
+    ycode="${yres%% *}"
+    yt="${yres##* }"
+    case "$ycode" in
+      2??|3??|401|403|404)
+        if awk -v a="$yt" -v b="$ig_cdn_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
+          ig_cdn_t="$yt"
+          ig_cdn="$yip"
+        fi
+        ;;
+    esac
+  done < "$ig_raw"
+  [ -n "$ig_cdn" ] || { warn "CDN не ответил. hosts оставлен без изменений."; return 1; }
+  info "Лучший IP: instagram.com=${ig_best} (${ig_best_t}s), CDN=${ig_cdn}"
+  if confirm_yes "Закрепить ${ig_best} / ${ig_cdn} для Instagram и CDN в /etc/hosts?"; then
+    backup_file /etc/hosts || return 1
+    if grep -q '# BEGIN nfqws-menu instagram' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu instagram' /etc/hosts 2>/dev/null; then
+      sed -i '/# BEGIN nfqws-menu instagram/,/# END nfqws-menu instagram/d' /etc/hosts 2>/dev/null || true
+    fi
+    _ensure_trailing_newline /etc/hosts
+    {
+      echo "# BEGIN nfqws-menu instagram"
+      echo "${ig_best} instagram.com www.instagram.com graph.instagram.com i.instagram.com api.instagram.com"
+      echo "${ig_cdn} static.cdninstagram.com scontent.cdninstagram.com scontent-hel3-1.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net fbcdn.net"
+      echo "# END nfqws-menu instagram"
+    } >> /etc/hosts
+    /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
+    info "/etc/hosts обновлён, dnsmasq перезагружен!"
+  fi
+}
+
 menu_hosts() {
   local tmp_h="${MENU_TMPDIR}/hosts" sec_file="${MENU_TMPDIR}/hosts_sec" sel_file="${MENU_TMPDIR}/hosts_sel"
   info "Загрузка hosts..."
@@ -3531,181 +3703,13 @@ menu_hosts() {
     [ "$_had_f" -eq 0 ] && set +f
 
     if [ "$want_ytimg" -eq 1 ]; then
-      if ! command -v curl >/dev/null 2>&1; then
-        error "Требуется curl."
-        pause
-        continue
-      fi
-      info "Поиск IPv4-адресов для i.ytimg.com (nslookup + DoH)..."
-      local ips_raw="${MENU_TMPDIR}/ytimg_ips.txt" best_ip="" best_t="999999" yip yres ycode yt
-      : > "$ips_raw"
-      {
-        {
-          nslookup i.ytimg.com 1.1.1.1 2>/dev/null || true
-          nslookup i.ytimg.com 8.8.8.8 2>/dev/null || true
-          nslookup i.ytimg.com 2>/dev/null || true
-          nslookup youtube.com 1.1.1.1 2>/dev/null || true
-          nslookup youtube.com 8.8.8.8 2>/dev/null || true
-          nslookup youtube.com 2>/dev/null || true
-        } | awk '
-          /^Server:/ { in_ans = 0; next }
-          /^Name:/   { in_ans = 1; next }
-          in_ans && /^Address/ {
-            for (i = 1; i <= NF; i++) {
-              if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
-            }
-          }
-        '
-        curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=i.ytimg.com&type=A" 2>/dev/null | \
-          grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
-          grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
-        curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=youtube.com&type=A" 2>/dev/null | \
-          grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
-          grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
-      } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ips_raw"
-      if [ ! -s "$ips_raw" ]; then
-        error "Не удалось получить IPv4-адреса для i.ytimg.com."
-        pause
-        continue
-      fi
-      info "Проверка кандидатов по HTTPS + SNI (i.ytimg.com)..."
-      while IFS= read -r yip || [ -n "$yip" ]; do
-        [ -z "$yip" ] && continue
-        yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
-          --connect-timeout 3 --max-time 6 \
-          --resolve "i.ytimg.com:443:${yip}" "https://i.ytimg.com/" 2>/dev/null || true)
-        ycode="${yres%% *}"
-        yt="${yres##* }"
-        case "$ycode" in
-          2??|3??|401|403|404)
-            printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$yip" "$ycode" "$yt"
-            if awk -v a="$yt" -v b="$best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
-              best_t="$yt"
-              best_ip="$yip"
-            fi
-            ;;
-          *)
-            printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$yip" "${ycode:-000}"
-            ;;
-        esac
-      done < "$ips_raw"
-      if [ -z "$best_ip" ]; then
-        warn "Живые IP для i.ytimg.com не найдены."
-        pause
-        continue
-      fi
-      info "Лучший живой IP: ${best_ip} (${best_t}s)"
-      if confirm_yes "Закрепить ${best_ip} для i.ytimg.com (и i1..i9) в /etc/hosts?"; then
-        backup_file /etc/hosts
-        if grep -q '# BEGIN nfqws-menu ytimg' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu ytimg' /etc/hosts 2>/dev/null; then
-          sed -i '/# BEGIN nfqws-menu ytimg/,/# END nfqws-menu ytimg/d' /etc/hosts 2>/dev/null || true
-        fi
-        _ensure_trailing_newline /etc/hosts
-        {
-          echo "# BEGIN nfqws-menu ytimg"
-          echo "${best_ip} i.ytimg.com i1.ytimg.com i2.ytimg.com i3.ytimg.com i4.ytimg.com i5.ytimg.com i6.ytimg.com i7.ytimg.com i8.ytimg.com i9.ytimg.com"
-          echo "# END nfqws-menu ytimg"
-        } >> /etc/hosts
-        /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
-        info "/etc/hosts обновлён, dnsmasq перезагружен!"
-      fi
+      hosts_pick_ytimg || true
       pause
       continue
     fi
 
     if [ "$want_insta" -eq 1 ]; then
-      if ! command -v curl >/dev/null 2>&1; then
-        error "Требуется curl."
-        pause
-        continue
-      fi
-      info "Поиск IPv4-адресов для Instagram (nslookup + DoH + известные пулы)..."
-      local ig_raw="${MENU_TMPDIR}/insta_ips.txt" ig_best="" ig_best_t="999999" ig_cdn="" ig_cdn_t="999999" yip yres ycode yt
-      : > "$ig_raw"
-      {
-        {
-          nslookup instagram.com 1.1.1.1 2>/dev/null || true
-          nslookup instagram.com 8.8.8.8 2>/dev/null || true
-          nslookup static.cdninstagram.com 1.1.1.1 2>/dev/null || true
-          nslookup scontent.cdninstagram.com 1.1.1.1 2>/dev/null || true
-        } | awk '
-          /^Server:/ { in_ans = 0; next }
-          /^Name:/   { in_ans = 1; next }
-          in_ans && /^Address/ {
-            for (i = 1; i <= NF; i++) {
-              if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
-            }
-          }
-        '
-        for c in instagram.com static.cdninstagram.com; do
-          curl -4 -fsS --connect-timeout 3 --max-time 6 "https://dns.google/resolve?name=${c}&type=A" 2>/dev/null | \
-            grep -oE '"data"[[:space:]]*:[[:space:]]*"([0-9]{1,3}\.){3}[0-9]{1,3}"' | \
-            grep -oE '([0-9]{1,3}\.){3}[0-9]{1,3}' || true
-        done
-        printf '%s\n' 57.144.244.34 57.144.248.34 157.240.9.174 57.144.244.192 57.144.244.128 31.13.66.63 31.13.67.20
-      } | grep -vE '^(127\.|0\.|192\.168\.|10\.|172\.1[6-9]\.|172\.2[0-9]\.|172\.3[0-1]\.)' | sort -u > "$ig_raw"
-
-      info "Проверка кандидатов по HTTPS + SNI (instagram.com)..."
-      while IFS= read -r yip || [ -n "$yip" ]; do
-        [ -z "$yip" ] && continue
-        yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
-          --connect-timeout 3 --max-time 6 \
-          --resolve "instagram.com:443:${yip}" "https://instagram.com/" 2>/dev/null || true)
-        ycode="${yres%% *}"
-        yt="${yres##* }"
-        case "$ycode" in
-          2??|3??|401|403|404)
-            printf '  %s[ OK ]%s %-16s HTTP %s (%ss)\n' "$GREEN" "$NC" "$yip" "$ycode" "$yt"
-            if awk -v a="$yt" -v b="$ig_best_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
-              ig_best_t="$yt"
-              ig_best="$yip"
-            fi
-            ;;
-          *)
-            printf '  %s[DEAD]%s %-16s (%s)\n' "$RED" "$NC" "$yip" "${ycode:-000}"
-            ;;
-        esac
-      done < "$ig_raw"
-      if [ -z "$ig_best" ]; then
-        warn "Живые IP для instagram.com не найдены (проверьте, что стратегия обхода TLS активна)."
-        pause
-        continue
-      fi
-      ig_cdn=""
-      info "Проверка CDN-кандидатов (static.cdninstagram.com)..."
-      while IFS= read -r yip || [ -n "$yip" ]; do
-        [ -z "$yip" ] && continue
-        yres=$(curl -4 -sS -o /dev/null -w '%{http_code} %{time_total}' \
-          --connect-timeout 3 --max-time 6 \
-          --resolve "static.cdninstagram.com:443:${yip}" "https://static.cdninstagram.com/" 2>/dev/null || true)
-        ycode="${yres%% *}"
-        yt="${yres##* }"
-        case "$ycode" in
-          2??|3??|401|403|404)
-            if awk -v a="$yt" -v b="$ig_cdn_t" 'BEGIN { exit !(a + 0 < b + 0) }'; then
-              ig_cdn_t="$yt"
-              ig_cdn="$yip"
-            fi
-            ;;
-        esac
-      done < "$ig_raw"
-      [ -n "$ig_cdn" ] || { warn "CDN не ответил. hosts оставлен без изменений."; continue; }
-      info "Лучший IP: instagram.com=${ig_best} (${ig_best_t}s), CDN=${ig_cdn}"
-      if confirm_yes "Закрепить ${ig_best} / ${ig_cdn} для Instagram и CDN в /etc/hosts?"; then
-        backup_file /etc/hosts || continue
-        if grep -q '# BEGIN nfqws-menu instagram' /etc/hosts 2>/dev/null && grep -q '# END nfqws-menu instagram' /etc/hosts 2>/dev/null; then
-          sed -i '/# BEGIN nfqws-menu instagram/,/# END nfqws-menu instagram/d' /etc/hosts 2>/dev/null || true
-        fi
-        _ensure_trailing_newline /etc/hosts
-        {
-          echo "# BEGIN nfqws-menu instagram"
-          echo "${ig_best} instagram.com www.instagram.com graph.instagram.com i.instagram.com api.instagram.com"
-          echo "${ig_cdn} static.cdninstagram.com scontent.cdninstagram.com scontent-hel3-1.cdninstagram.com static.xx.fbcdn.net scontent.xx.fbcdn.net fbcdn.net"
-          echo "# END nfqws-menu instagram"
-        } >> /etc/hosts
-        /etc/init.d/dnsmasq reload 2>/dev/null || /etc/init.d/dnsmasq restart 2>/dev/null || true
-        info "/etc/hosts обновлён, dnsmasq перезагружен!"
-      fi
+      hosts_pick_insta || true
       pause
       continue
     fi
@@ -6590,6 +6594,8 @@ menu_youtube_ggc_fix() {
  15) GooglevideoWS
  16) Zero64
  17) GGC через WARP
+ 18) Подобрать IP превью (i.ytimg.com → hosts)
+ 19) Подобрать IP Instagram (→ hosts)
 END_YT
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
@@ -6806,6 +6812,14 @@ EOF
         ;;
       17)
         menu_warp_ggc_routing
+        ;;
+      18)
+        hosts_pick_ytimg || true
+        pause
+        ;;
+      19)
+        hosts_pick_insta || true
+        pause
         ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
@@ -8280,6 +8294,39 @@ doctor_firewall() {
   fi
 }
 
+doctor_warp_and_vpn() {
+  local warp_routes=0 warp_ifc="" warp_peer="" rai=""
+  if command -v uci >/dev/null 2>&1; then
+    warp_routes=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null || echo 0)
+    warp_ifc=$(uci show network 2>/dev/null | sed -nE "s/^network\.(warp[^.=]*)\.proto=['\"]?(amneziawg|wireguard)['\"]?$/\1/p" | head -n 1)
+    if [ -n "$warp_ifc" ]; then
+      if ip link show dev "$warp_ifc" 2>/dev/null | grep -qE '[<,]UP[,>]'; then
+        doctor_note OK "WARP · интерфейс $warp_ifc поднят"
+      elif [ "$warp_routes" -gt 0 ]; then
+        doctor_note WARN "WARP · $warp_ifc DOWN при $warp_routes маршрутах GGC" "Проверьте туннель в 6 → 17 → 4 или откатите маршруты в 6 → 17 → 6."
+      else
+        doctor_note INFO "WARP · интерфейс $warp_ifc сейчас DOWN"
+      fi
+      warp_peer=$(uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]+)=(amneziawg|wireguard)_${warp_ifc}$/\1/p" | head -n 1)
+      [ -z "$warp_peer" ] && warp_peer="${warp_ifc}_peer"
+      rai=$(uci -q get "network.${warp_peer}.route_allowed_ips" 2>/dev/null || true)
+      if [ "$rai" = "1" ] && [ "$engines" -gt 0 ]; then
+        doctor_note WARN "WARP · route_allowed_ips=1 заворачивает весь трафик" "Для гибридной схемы (GGC → WARP, остальное → nfqws/zapret2) используйте 6 → 17 → 1."
+      fi
+      if [ -x /usr/bin/warp-watchdog.sh ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
+        doctor_note OK "WARP Watchdog · активен в cron"
+      elif [ "$warp_routes" -gt 0 ]; then
+        doctor_note INFO "WARP Watchdog не включён · автосмена endpoint доступна в 6 → 17 → 3"
+      fi
+    elif [ "$warp_routes" -gt 0 ]; then
+      doctor_note WARN "Есть маршруты warp_r* ($warp_routes), но WARP-интерфейс не найден" "Очистите маршруты через 6 → 17 → 6."
+    fi
+  fi
+  if pidof sing-box >/dev/null 2>&1 || [ -x /etc/init.d/podkop ] || [ -x /etc/init.d/pbr ]; then
+    doctor_note INFO "Обнаружен VPN/PBR (podkop/sing-box/pbr) · разделяйте списки доменов с nfqws/zapret2"
+  fi
+}
+
 doctor_run() {
   local good=0 warnings=0 errors=0 engines=0 running=0 work details tips report rc=0
   work=$(mktemp -d /tmp/nfqws-doctor.XXXXXX) || return 1
@@ -8288,6 +8335,7 @@ doctor_run() {
   doctor_system
   doctor_engines
   doctor_firewall
+  doctor_warp_and_vpn
   {
     printf 'Доктор OpenWrt · %s · %s\n' "$SCRIPT_VERSION" "$(date '+%Y-%m-%d %H:%M')"
     printf '%s · %s\n' "$OWRT_MODEL" "$OWRT_RELEASE"

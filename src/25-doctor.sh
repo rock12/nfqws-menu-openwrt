@@ -149,6 +149,39 @@ doctor_firewall() {
   fi
 }
 
+doctor_warp_and_vpn() {
+  local warp_routes=0 warp_ifc="" warp_peer="" rai=""
+  if command -v uci >/dev/null 2>&1; then
+    warp_routes=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null || echo 0)
+    warp_ifc=$(uci show network 2>/dev/null | sed -nE "s/^network\.(warp[^.=]*)\.proto=['\"]?(amneziawg|wireguard)['\"]?$/\1/p" | head -n 1)
+    if [ -n "$warp_ifc" ]; then
+      if ip link show dev "$warp_ifc" 2>/dev/null | grep -qE '[<,]UP[,>]'; then
+        doctor_note OK "WARP · интерфейс $warp_ifc поднят"
+      elif [ "$warp_routes" -gt 0 ]; then
+        doctor_note WARN "WARP · $warp_ifc DOWN при $warp_routes маршрутах GGC" "Проверьте туннель в 6 → 17 → 4 или откатите маршруты в 6 → 17 → 6."
+      else
+        doctor_note INFO "WARP · интерфейс $warp_ifc сейчас DOWN"
+      fi
+      warp_peer=$(uci show network 2>/dev/null | sed -nE "s/^network\.([^.=]+)=(amneziawg|wireguard)_${warp_ifc}$/\1/p" | head -n 1)
+      [ -z "$warp_peer" ] && warp_peer="${warp_ifc}_peer"
+      rai=$(uci -q get "network.${warp_peer}.route_allowed_ips" 2>/dev/null || true)
+      if [ "$rai" = "1" ] && [ "$engines" -gt 0 ]; then
+        doctor_note WARN "WARP · route_allowed_ips=1 заворачивает весь трафик" "Для гибридной схемы (GGC → WARP, остальное → nfqws/zapret2) используйте 6 → 17 → 1."
+      fi
+      if [ -x /usr/bin/warp-watchdog.sh ] && grep -qE '/usr/bin/warp-watchdog\.sh' /etc/crontabs/root 2>/dev/null; then
+        doctor_note OK "WARP Watchdog · активен в cron"
+      elif [ "$warp_routes" -gt 0 ]; then
+        doctor_note INFO "WARP Watchdog не включён · автосмена endpoint доступна в 6 → 17 → 3"
+      fi
+    elif [ "$warp_routes" -gt 0 ]; then
+      doctor_note WARN "Есть маршруты warp_r* ($warp_routes), но WARP-интерфейс не найден" "Очистите маршруты через 6 → 17 → 6."
+    fi
+  fi
+  if pidof sing-box >/dev/null 2>&1 || [ -x /etc/init.d/podkop ] || [ -x /etc/init.d/pbr ]; then
+    doctor_note INFO "Обнаружен VPN/PBR (podkop/sing-box/pbr) · разделяйте списки доменов с nfqws/zapret2"
+  fi
+}
+
 doctor_run() {
   local good=0 warnings=0 errors=0 engines=0 running=0 work details tips report rc=0
   work=$(mktemp -d /tmp/nfqws-doctor.XXXXXX) || return 1
@@ -157,6 +190,7 @@ doctor_run() {
   doctor_system
   doctor_engines
   doctor_firewall
+  doctor_warp_and_vpn
   {
     printf 'Доктор OpenWrt · %s · %s\n' "$SCRIPT_VERSION" "$(date '+%Y-%m-%d %H:%M')"
     printf '%s · %s\n' "$OWRT_MODEL" "$OWRT_RELEASE"
