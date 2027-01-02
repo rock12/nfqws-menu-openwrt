@@ -41,7 +41,8 @@ atomic_copy() {
   local src="$1" dst="$2" mode="$3" tmp
   [ -f "$src" ] && [ ! -L "$dst" ] && [ ! -d "$dst" ] || return 1
   tmp=$(mktemp "$dst.new.XXXXXX") || return 1
-  if cat "$src" > "$tmp" && chmod "$mode" "$tmp" && mv -f "$tmp" "$dst"; then
+  if cat "$src" > "$tmp" && chmod "$mode" "$tmp" && sync && mv -f "$tmp" "$dst"; then
+    sync 2>/dev/null || true
     return 0
   fi
   rm -f "$tmp"
