@@ -4258,7 +4258,7 @@ _diag_check_one_url() {
   local status_file rc=0 code reason=""
   if command -v curl >/dev/null 2>&1; then
     status_file=$(mktemp "$MENU_TMPDIR/http.XXXXXX") || return 1
-    trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 143' TERM INT HUP
+    trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; rm -f "$status_file" 2>/dev/null || true; exit 143' TERM INT HUP
     curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
        --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
        -o /dev/null -w '%{http_code}' "$url" > "$status_file" 2>/dev/null &
@@ -4518,9 +4518,7 @@ diag_auto_benchmark() {
   res_file="${MENU_TMPDIR}/bench_results.txt"
   : > "$res_file"
 
-  _bench_restore_trap() {
-    trap - INT TERM HUP
-    _diag_kill_bg
+  _bench_restore() {
     if [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ] && [ -n "$conf" ]; then
       cp -f "$orig_bak" "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
@@ -4528,6 +4526,11 @@ diag_auto_benchmark() {
       rm -f "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
     fi
+  }
+  _bench_restore_trap() {
+    trap - INT TERM HUP
+    _diag_kill_bg
+    _bench_restore
     exit 130
   }
   trap '_bench_restore_trap' INT TERM HUP
@@ -4608,7 +4611,9 @@ diag_auto_benchmark() {
       strategy_check "$ver" "$best_conf" 1 &&
       atomic_copy "$best_conf" "$conf" 600 && restart_checked "$init_s" "$ver" || {
       error "Не удалось применить победителя. Возвращаю исходный конфиг."
-      _bench_restore_trap
+      _bench_restore
+      trap '_on_signal' INT TERM HUP
+      return 1
     }
     info "Применена стратегия: ${best_strat}"
   elif [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ]; then
@@ -5205,7 +5210,7 @@ EOF
       fi
       checked_z2 "$new_opt" "$yt_keep" 0 || {
         local apply_rc=$?
-        if [ "$save_orig" = 1 ] && [ "$apply_rc" = 3 ]; then rm -f "$z2_bak"; fi
+        if [ "$save_orig" = 1 ]; then rm -f "$z2_bak"; fi
         return "$apply_rc"
       }
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode" || return 1
@@ -5582,8 +5587,10 @@ _yt_menu_ggc_nft_block() {
         ;;
       2)
         read_menu "Введите IP (или через запятую, например 79.133.77.44,79.133.77.45): " || continue
-        local raw_ips item added=0
+        local raw_ips item added=0 _had_f=0
         raw_ips=$(printf '%s' "$CHOICE" | tr ',;' '  ')
+        case $- in *f*) _had_f=1 ;; esac
+        set -f
         for item in $raw_ips; do
           if _is_valid_ipv4 "$item"; then
             if ! grep -qxF "$item" "$ip_list" 2>/dev/null; then
@@ -5592,6 +5599,7 @@ _yt_menu_ggc_nft_block() {
             fi
           fi
         done
+        [ "$_had_f" -eq 0 ] && set +f
         [ "$added" -gt 0 ] && _yt_apply_ggc_nft "$ip_list" "$nft_file" || warn "Не распознано ни одного нового IPv4."
         pause
         ;;
@@ -5650,14 +5658,17 @@ _warp_current_subnets() {
 }
 
 _warp_merge_subnets() {
-  local raw="$1" item out=""
+  local raw="$1" item out="" _had_f=0
   raw=$(printf '%s' "$raw" | tr ',' ' ')
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for item in $raw; do
     case " $out " in
       *" $item "*) ;;
       *) out="${out:+${out} }${item}" ;;
     esac
   done
+  [ "$_had_f" -eq 0 ] && set +f
   echo "$out"
 }
 
@@ -5701,7 +5712,7 @@ _warp_ensure_fw_zone() {
 }
 
 _warp_valid_cidr() {
-  local cidr="$1" ip pfx o1 o2 o3 o4 rest IFS
+  local cidr="$1" ip pfx o1 o2 o3 o4 rest
   printf '%s' "$cidr" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' || return 1
   case "$cidr" in
     */*)
@@ -5713,10 +5724,10 @@ _warp_valid_cidr() {
       ip="$cidr"
       ;;
   esac
-  IFS='.'
-  set -- $ip
-  o1="$1"; o2="$2"; o3="$3"; o4="$4"; rest="$5"
-  [ -z "$rest" ] || return 1
+  IFS='.' read -r o1 o2 o3 o4 rest <<EOF
+$ip
+EOF
+  [ -n "$o1" ] && [ -n "$o2" ] && [ -n "$o3" ] && [ -n "$o4" ] && [ -z "$rest" ] || return 1
   for pfx in "$o1" "$o2" "$o3" "$o4"; do
     [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 255 ] 2>/dev/null || return 1
   done
@@ -5724,13 +5735,15 @@ _warp_valid_cidr() {
 }
 
 _warp_apply_ggc_routes() {
-  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list=""
+  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list="" _had_f=0
   command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
   if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
     error "Интерфейс '${ifc}' не найден в /etc/config/network. Используйте автонастройку [6 → 17 → 1] или настройте WARP в [14 → 5]."
     return 1
   fi
   subnets=$(printf '%s' "$subnets" | tr ',' ' ')
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for cidr in $subnets; do
     if _warp_valid_cidr "$cidr"; then
       case "$cidr" in
@@ -5743,6 +5756,7 @@ _warp_apply_ggc_routes() {
       warn "Пропущена некорректная подсеть: ${cidr}"
     fi
   done
+  [ "$_had_f" -eq 0 ] && set +f
   if [ "$i" -eq 0 ]; then
     error "Не задано ни одной корректной подсети."
     return 1
@@ -5866,7 +5880,8 @@ if [ -f "\$LOCK" ]; then
   fi
 fi
 echo \$\$ > "\$LOCK"
-trap 'cleanup' EXIT INT TERM HUP
+trap 'cleanup' EXIT
+trap 'exit 1' INT TERM HUP
 
 check_warp() {
   local test_ip="1.0.0.1" rc=1
@@ -6184,14 +6199,17 @@ _warp_detect_ggc_subnets() {
   fi
   read_menu "Выбор: " || return 0
   [ -z "$CHOICE" ] && return 0
-  local add_list="" tok picked
+  local add_list="" tok picked _had_f=0
   if [ "$CHOICE" = "all" ] && [ -n "$auto_foreign" ]; then
     add_list="$auto_foreign"
   else
+    case $- in *f*) _had_f=1 ;; esac
+    set -f
     for tok in $(printf '%s' "$CHOICE" | tr ',' ' '); do
       picked=$(printf '%s' "$map" | awk -F'|' -v n="$tok" '$1 == n {print $2; exit}')
       [ -n "$picked" ] && add_list="${add_list:+${add_list} }${picked}"
     done
+    [ "$_had_f" -eq 0 ] && set +f
   fi
   [ -z "$add_list" ] && { warn "Ничего не выбрано."; return 0; }
   _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${add_list}")"
@@ -8374,11 +8392,13 @@ doctor_warp_and_vpn() {
   fi
 }
 
-doctor_run() {
+doctor_run() (
   local good=0 warnings=0 errors=0 engines=0 running=0 work details tips report rc=0
   work=$(mktemp -d /tmp/nfqws-doctor.XXXXXX) || return 1
+  trap 'rm -rf "$work" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT TERM HUP
   details="$work/details"; tips="$work/tips"; report="$work/report"
-  : > "$tips" && : > "$details" || { rm -rf "$work"; return 1; }
+  : > "$tips" && : > "$details" || return 1
   doctor_system
   doctor_engines
   doctor_firewall
@@ -8397,9 +8417,8 @@ doctor_run() {
   if [ "$rc" = 0 ] && atomic_copy "$report" /tmp/nfqws-doctor.txt 600; then
     info "Отчёт · /tmp/nfqws-doctor.txt"
   else warn "Не удалось сохранить отчёт."; rc=1; fi
-  rm -rf "$work"
   [ "$errors" = 0 ] && [ "$rc" = 0 ]
-}
+)
 
 doctor_report() {
   if [ -f /tmp/nfqws-doctor.txt ] && [ ! -L /tmp/nfqws-doctor.txt ]; then cat /tmp/nfqws-doctor.txt

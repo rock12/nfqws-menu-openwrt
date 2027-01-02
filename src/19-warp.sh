@@ -43,14 +43,17 @@ _warp_current_subnets() {
 }
 
 _warp_merge_subnets() {
-  local raw="$1" item out=""
+  local raw="$1" item out="" _had_f=0
   raw=$(printf '%s' "$raw" | tr ',' ' ')
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for item in $raw; do
     case " $out " in
       *" $item "*) ;;
       *) out="${out:+${out} }${item}" ;;
     esac
   done
+  [ "$_had_f" -eq 0 ] && set +f
   echo "$out"
 }
 
@@ -94,7 +97,7 @@ _warp_ensure_fw_zone() {
 }
 
 _warp_valid_cidr() {
-  local cidr="$1" ip pfx o1 o2 o3 o4 rest IFS
+  local cidr="$1" ip pfx o1 o2 o3 o4 rest
   printf '%s' "$cidr" | grep -qE '^([0-9]{1,3}\.){3}[0-9]{1,3}(/[0-9]{1,2})?$' || return 1
   case "$cidr" in
     */*)
@@ -106,10 +109,10 @@ _warp_valid_cidr() {
       ip="$cidr"
       ;;
   esac
-  IFS='.'
-  set -- $ip
-  o1="$1"; o2="$2"; o3="$3"; o4="$4"; rest="$5"
-  [ -z "$rest" ] || return 1
+  IFS='.' read -r o1 o2 o3 o4 rest <<EOF
+$ip
+EOF
+  [ -n "$o1" ] && [ -n "$o2" ] && [ -n "$o3" ] && [ -n "$o4" ] && [ -z "$rest" ] || return 1
   for pfx in "$o1" "$o2" "$o3" "$o4"; do
     [ "$pfx" -ge 0 ] 2>/dev/null && [ "$pfx" -le 255 ] 2>/dev/null || return 1
   done
@@ -117,13 +120,15 @@ _warp_valid_cidr() {
 }
 
 _warp_apply_ggc_routes() {
-  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list=""
+  local ifc="$1" subnets="${2:-$WARP_GGC_DEFAULT_SUBNETS}" peer sec i=0 cidr rai_changed=0 valid_list="" _had_f=0
   command -v uci >/dev/null 2>&1 || { error "Требуется uci."; return 1; }
   if [ -z "$(uci -q get "network.${ifc}" 2>/dev/null)" ]; then
     error "Интерфейс '${ifc}' не найден в /etc/config/network. Используйте автонастройку [6 → 17 → 1] или настройте WARP в [14 → 5]."
     return 1
   fi
   subnets=$(printf '%s' "$subnets" | tr ',' ' ')
+  case $- in *f*) _had_f=1 ;; esac
+  set -f
   for cidr in $subnets; do
     if _warp_valid_cidr "$cidr"; then
       case "$cidr" in
@@ -136,6 +141,7 @@ _warp_apply_ggc_routes() {
       warn "Пропущена некорректная подсеть: ${cidr}"
     fi
   done
+  [ "$_had_f" -eq 0 ] && set +f
   if [ "$i" -eq 0 ]; then
     error "Не задано ни одной корректной подсети."
     return 1
@@ -259,7 +265,8 @@ if [ -f "\$LOCK" ]; then
   fi
 fi
 echo \$\$ > "\$LOCK"
-trap 'cleanup' EXIT INT TERM HUP
+trap 'cleanup' EXIT
+trap 'exit 1' INT TERM HUP
 
 check_warp() {
   local test_ip="1.0.0.1" rc=1
@@ -577,14 +584,17 @@ _warp_detect_ggc_subnets() {
   fi
   read_menu "Выбор: " || return 0
   [ -z "$CHOICE" ] && return 0
-  local add_list="" tok picked
+  local add_list="" tok picked _had_f=0
   if [ "$CHOICE" = "all" ] && [ -n "$auto_foreign" ]; then
     add_list="$auto_foreign"
   else
+    case $- in *f*) _had_f=1 ;; esac
+    set -f
     for tok in $(printf '%s' "$CHOICE" | tr ',' ' '); do
       picked=$(printf '%s' "$map" | awk -F'|' -v n="$tok" '$1 == n {print $2; exit}')
       [ -n "$picked" ] && add_list="${add_list:+${add_list} }${picked}"
     done
+    [ "$_had_f" -eq 0 ] && set +f
   fi
   [ -z "$add_list" ] && { warn "Ничего не выбрано."; return 0; }
   _warp_apply_ggc_routes "$ifc" "$(_warp_merge_subnets "${cur_subs} ${add_list}")"

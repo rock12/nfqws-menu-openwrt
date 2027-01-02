@@ -145,7 +145,7 @@ _diag_check_one_url() {
   local status_file rc=0 code reason=""
   if command -v curl >/dev/null 2>&1; then
     status_file=$(mktemp "$MENU_TMPDIR/http.XXXXXX") || return 1
-    trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 143' TERM INT HUP
+    trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; rm -f "$status_file" 2>/dev/null || true; exit 143' TERM INT HUP
     curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
        --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
        -o /dev/null -w '%{http_code}' "$url" > "$status_file" 2>/dev/null &
@@ -405,9 +405,7 @@ diag_auto_benchmark() {
   res_file="${MENU_TMPDIR}/bench_results.txt"
   : > "$res_file"
 
-  _bench_restore_trap() {
-    trap - INT TERM HUP
-    _diag_kill_bg
+  _bench_restore() {
     if [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ] && [ -n "$conf" ]; then
       cp -f "$orig_bak" "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
@@ -415,6 +413,11 @@ diag_auto_benchmark() {
       rm -f "$conf" 2>/dev/null || true
       service_restart "$init_s" >/dev/null 2>&1 || true
     fi
+  }
+  _bench_restore_trap() {
+    trap - INT TERM HUP
+    _diag_kill_bg
+    _bench_restore
     exit 130
   }
   trap '_bench_restore_trap' INT TERM HUP
@@ -495,7 +498,9 @@ diag_auto_benchmark() {
       strategy_check "$ver" "$best_conf" 1 &&
       atomic_copy "$best_conf" "$conf" 600 && restart_checked "$init_s" "$ver" || {
       error "Не удалось применить победителя. Возвращаю исходный конфиг."
-      _bench_restore_trap
+      _bench_restore
+      trap '_on_signal' INT TERM HUP
+      return 1
     }
     info "Применена стратегия: ${best_strat}"
   elif [ "$orig_existed" -eq 1 ] && [ -f "$orig_bak" ]; then

@@ -183,11 +183,13 @@ doctor_warp_and_vpn() {
   fi
 }
 
-doctor_run() {
+doctor_run() (
   local good=0 warnings=0 errors=0 engines=0 running=0 work details tips report rc=0
   work=$(mktemp -d /tmp/nfqws-doctor.XXXXXX) || return 1
+  trap 'rm -rf "$work" 2>/dev/null || true' EXIT
+  trap 'exit 130' INT TERM HUP
   details="$work/details"; tips="$work/tips"; report="$work/report"
-  : > "$tips" && : > "$details" || { rm -rf "$work"; return 1; }
+  : > "$tips" && : > "$details" || return 1
   doctor_system
   doctor_engines
   doctor_firewall
@@ -206,9 +208,8 @@ doctor_run() {
   if [ "$rc" = 0 ] && atomic_copy "$report" /tmp/nfqws-doctor.txt 600; then
     info "Отчёт · /tmp/nfqws-doctor.txt"
   else warn "Не удалось сохранить отчёт."; rc=1; fi
-  rm -rf "$work"
   [ "$errors" = 0 ] && [ "$rc" = 0 ]
-}
+)
 
 doctor_report() {
   if [ -f /tmp/nfqws-doctor.txt ] && [ ! -L /tmp/nfqws-doctor.txt ]; then cat /tmp/nfqws-doctor.txt

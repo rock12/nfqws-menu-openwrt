@@ -505,7 +505,7 @@ EOF
       fi
       checked_z2 "$new_opt" "$yt_keep" 0 || {
         local apply_rc=$?
-        if [ "$save_orig" = 1 ] && [ "$apply_rc" = 3 ]; then rm -f "$z2_bak"; fi
+        if [ "$save_orig" = 1 ]; then rm -f "$z2_bak"; fi
         return "$apply_rc"
       }
       printf '%s\n' "$mode" > "${MENU_DIR}/z2_yt_mode" || return 1
@@ -882,8 +882,10 @@ _yt_menu_ggc_nft_block() {
         ;;
       2)
         read_menu "Введите IP (или через запятую, например 79.133.77.44,79.133.77.45): " || continue
-        local raw_ips item added=0
+        local raw_ips item added=0 _had_f=0
         raw_ips=$(printf '%s' "$CHOICE" | tr ',;' '  ')
+        case $- in *f*) _had_f=1 ;; esac
+        set -f
         for item in $raw_ips; do
           if _is_valid_ipv4 "$item"; then
             if ! grep -qxF "$item" "$ip_list" 2>/dev/null; then
@@ -892,6 +894,7 @@ _yt_menu_ggc_nft_block() {
             fi
           fi
         done
+        [ "$_had_f" -eq 0 ] && set +f
         [ "$added" -gt 0 ] && _yt_apply_ggc_nft "$ip_list" "$nft_file" || warn "Не распознано ни одного нового IPv4."
         pause
         ;;
