@@ -152,7 +152,8 @@ doctor_firewall() {
 doctor_warp_and_vpn() {
   local warp_routes=0 warp_ifc="" warp_peer="" rai=""
   if command -v uci >/dev/null 2>&1; then
-    warp_routes=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null || echo 0)
+    warp_routes=$(uci show network 2>/dev/null | grep -cE '^network\.warp_r[0-9]+=route$' 2>/dev/null) || warp_routes=0
+    case "$warp_routes" in ''|*[!0-9]*) warp_routes=0 ;; esac
     warp_ifc=$(uci show network 2>/dev/null | sed -nE "s/^network\.(warp[^.=]*)\.proto=['\"]?(amneziawg|wireguard)['\"]?$/\1/p" | head -n 1)
     if [ -n "$warp_ifc" ]; then
       if ip link show dev "$warp_ifc" 2>/dev/null | grep -qE '[<,]UP[,>]'; then
