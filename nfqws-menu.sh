@@ -1261,7 +1261,7 @@ Z2_SUMS
 }
 
 zapret2_is_installed() {
-  pkg_is_installed "zapret2" || [ -x /etc/init.d/zapret2 ] || [ -d /opt/zapret2 ]
+  pkg_is_installed "zapret2" || [ -x /etc/init.d/zapret2 ] || [ -x /opt/zapret2/nfq2/nfqws2 ]
 }
 
 _zapret2_owrt_arch() {
