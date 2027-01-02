@@ -28,7 +28,7 @@ update_inventory() {
     dir=$(nfqws_blobs_dir "$v")
     for file in "$dir/"*.bin; do
       [ -f "$file" ] || continue
-      hash=$(awk -v n="${file##*/}" '$2==n {print $1;exit}' "$BLOBS_SUMS_CACHE" 2>/dev/null || true)
+      hash=$(awk -v n="${file##*/}" '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f==n){print $1;exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null || true)
       inventory_file "$file" hash "$hash"
     done
     dir=$(nfqws_lists_dir "$v")
@@ -107,7 +107,7 @@ update_versions() {
   if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
     if download_file "$SELF_UPDATE_URL?t=$(date +%s)" "$file" &&
        download_file "$OPENWRT_RAW_BASE/SHA256SUMS?t=$(date +%s)" "$sums"; then
-      expected=$(awk '{f=$2;sub(/^\*/,"",f);if(f=="nfqws-menu.sh"){print $1;exit}}' "$sums")
+      expected=$(awk '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f=="nfqws-menu.sh"){print $1;exit}}' "$sums")
       if [ -n "$expected" ] && [ "$(file_sha256 "$file")" = "$expected" ] && sh -n "$file" 2>/dev/null; then
         latest=$(sed -n 's/^SCRIPT_VERSION="\([0-9][0-9A-Za-z._-]*\)"$/\1/p' "$file" | head -1)
       fi

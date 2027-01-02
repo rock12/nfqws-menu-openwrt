@@ -147,3 +147,30 @@ grep -q '^add --no-network --no-cache --repositories-file /dev/null --allow-untr
 echo changed > "$d/zapret2.apk"
 if z2_local_apk install "$(_zapret2_owrt_arch)" "$d/zapret2.apk" ""; then exit 1; fi
 echo "PASS consent, signed dependencies, simulation, offline APKs, recheck"
+for f in flowseal_options flowseal_nfqws1_options; do
+  sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh > "$d/$f.sh"
+  . "$d/$f.sh"
+done
+cat > "$d/fs1.bat" <<'EOF'
+start "zapret" winws2.exe --wf-tcp-out=80,443 ^
+--filter-tcp=443 --lua-desync=drop --lua-desync=fake:ip_ttl=5:seqovl=2:seqovl_pattern=0x00000000:badsum ^
+--new ^
+--filter-udp=443 --lua-desync=fake:blob=quic_google:repeats=4
+EOF
+: > "$d/blobs.lua"
+fs1_out=$(flowseal_nfqws1_options "$d/fs1.bat" "$d/blobs.lua" 0)
+[ ! -e "$MENU_TMPDIR/fs1_raw.txt" ]
+case "$fs1_out" in
+  *"--new"*"--filter-udp=443"*) ;;
+  *) echo "FAIL missing --new split: $fs1_out" >&2; exit 1 ;;
+esac
+case "$fs1_out" in
+  *"--dpi-desync-split-seqovl-pattern=0x00000000"*) ;;
+  *) echo "FAIL hex seqovl_pattern: $fs1_out" >&2; exit 1 ;;
+esac
+case "$fs1_out" in
+  *"--dpi-desync-ttl=1"*) echo "FAIL drop ttl=1 leaked over ip_ttl=5: $fs1_out" >&2; exit 1 ;;
+  *"--dpi-desync-ttl=5"*) ;;
+  *) echo "FAIL missing ip_ttl=5: $fs1_out" >&2; exit 1 ;;
+esac
+echo "PASS flowseal_nfqws1_options (--new, hex seqovl_pattern, drop+ip_ttl, tmp cleanup)"

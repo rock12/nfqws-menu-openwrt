@@ -7,10 +7,11 @@ sync_catalog() {
   local index="$MENU_TMPDIR/catalog" sums="$MENU_TMPDIR/blob-index" v f name digest rc=0
   download_file "$RAW_BASE/SHA256SUMS" "$index" || return 1
   awk 'length($1)==64 && $1 ~ /^[a-f0-9]+$/ {
-    if ($2 ~ /^strategies\/nfqws1\/[A-Za-z0-9_.-]+\.conf$/) a++
-    if ($2 ~ /^strategies\/nfqws2\/[A-Za-z0-9_.-]+\.conf$/) b++
-    if ($2 ~ /^strategies\/blobs\/[A-Za-z0-9_.-]+\.bin$/) {
-      sub(/^strategies\/blobs\//,"",$2); print $1 "  " $2; c++
+    sub(/\r$/,""); f=$2; sub(/^\*/,"",f)
+    if (f ~ /^strategies\/nfqws1\/[A-Za-z0-9_.-]+\.conf$/) a++
+    if (f ~ /^strategies\/nfqws2\/[A-Za-z0-9_.-]+\.conf$/) b++
+    if (f ~ /^strategies\/blobs\/[A-Za-z0-9_.-]+\.bin$/) {
+      sub(/^strategies\/blobs\//,"",f); print $1 "  " f; c++
     }
   } END {if (!a || !b || !c) exit 1}' "$index" > "$sums" || return 1
   for v in 1 2; do
@@ -18,11 +19,11 @@ sync_catalog() {
     for f in "$STRAT_CACHE_DIR/nfqws$v/"*.conf; do
       [ -f "$f" ] || continue
       name=${f##*/}
-      digest=$(awk -v path="strategies/nfqws$v/$name" '$2==path {print $1; exit}' "$index")
+      digest=$(awk -v path="strategies/nfqws$v/$name" '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); if (f==path) {print $1; exit}}' "$index")
       [ -n "$digest" ] || { warn "Больше нет в каталоге: $name"; continue; }
       [ "$(file_sha256 "$f")" != "$digest" ] || continue
       local prior
-      prior=$(awk -v path="strategies/nfqws$v/$name" '$2==path {print $1; exit}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null || true)
+      prior=$(awk -v path="strategies/nfqws$v/$name" '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); if (f==path) {print $1; exit}}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null || true)
       if [ -z "$prior" ] || [ "$(file_sha256 "$f")" != "$prior" ]; then
         warn "Локальный профиль сохранён: $name"; continue
       fi
@@ -195,7 +196,7 @@ _sync_extra_assets() {
       for f in "$bdir/"*.bin; do
         [ -f "$f" ] && [ ! -L "$f" ] || continue
         bname=${f##*/}
-        exp=$(awk -v n="$bname" '$2==n {print $1; exit}' "$BLOBS_SUMS_CACHE")
+        exp=$(awk -v n="$bname" '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); if (f==n) {print $1; exit}}' "$BLOBS_SUMS_CACHE")
         [ -n "$exp" ] || continue
         cur=$(file_sha256 "$f") && [ -n "$cur" ] || { rc=1; continue; }
         cache="$CACHE_DIR/blob-state/$v-$bname"
@@ -368,7 +369,7 @@ menu_update_self() {
         if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
           local sums="$MENU_TMPDIR/menu.sums" expected
           download_file "${OPENWRT_RAW_BASE}/SHA256SUMS?t=$(date +%s)" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
-          expected=$(awk '{f=$2; sub(/^\*/,"",f); if (f=="nfqws-menu.sh") {print $1; exit}}' "$sums")
+          expected=$(awk '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); if (f=="nfqws-menu.sh") {print $1; exit}}' "$sums")
           [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
         else
           confirm_no "Пользовательский URL без проверки SHA256. Продолжить?" || continue

@@ -23,10 +23,14 @@ list_strategies() {
   dir="strategies/nfqws${ver}"
   if ensure_repo_sha256sums; then
     res=$(awk -v d="$dir/" '
-      $2 ~ ("^" d "[^/]+\\.conf$") {
+      {
+        sub(/\r$/, "")
         f = $2
-        sub("^" d, "", f)
-        print f
+        sub(/^\*/, "", f)
+        if (f ~ ("^" d "[^/]+\\.conf$")) {
+          sub("^" d, "", f)
+          print f
+        }
       }
     ' "$REPO_SHA256SUMS_CACHE" | sort)
   fi
@@ -180,7 +184,7 @@ load_strategy() {
   _safe_filename "$name" >/dev/null || return 1
   path="strategies/nfqws$v/$name"
   cache="$STRAT_CACHE_DIR/nfqws$v/$name"
-  expected=$(awk -v path="$path" '$2==path {print $1; exit}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null)
+  expected=$(awk -v path="$path" '{sub(/\r$/, ""); f=$2; sub(/^\*/, "", f); if (f==path) {print $1; exit}}' "$REPO_SHA256SUMS_CACHE" 2>/dev/null)
   [ -n "$expected" ] || { error "Нет SHA256 для $name. Обновите каталог (99 → 3)."; return 1; }
   if [ -f "$cache" ] && [ "$(file_sha256 "$cache")" = "$expected" ]; then
     cp "$cache" "$out" || return 1
@@ -190,7 +194,7 @@ load_strategy() {
   got=$(file_sha256 "$out")
   [ "$got" = "$expected" ] || { error "SHA256 не совпадает: $name"; return 1; }
   tr -d '\r' < "$out" > "$out.lf" && adapt_conf_paths_openwrt "$out.lf" &&
-    validate_openwrt_strategy "$out.lf" "$v" || return 1
+    validate_openwrt_strategy "$out.lf" "$v" || { rm -f "$out.lf" 2>/dev/null || true; return 1; }
   if [ ! -f "$cache" ] || [ "$(file_sha256 "$cache")" != "$got" ]; then
     mkdir -p "$(dirname "$cache")" && atomic_copy "$out" "$cache" 600 || warn "Кэш не записан."
   fi
@@ -333,7 +337,11 @@ restore_backup_menu() {
 flowseal_nfqws1_options() {
   local tmp_bat="$1" tmp_blobs="$2" gf_on="${3:-0}"
   local raw_opt="${MENU_TMPDIR}/fs1_raw.txt" body
-  body=$(flowseal_options "$tmp_bat" "$gf_on" "$raw_opt") || return 1
+  if ! body=$(flowseal_options "$tmp_bat" "$gf_on" "$raw_opt"); then
+    rm -f "$raw_opt" 2>/dev/null || true
+    return 1
+  fi
+  rm -f "$raw_opt" 2>/dev/null || true
   body=$(printf '%s' "$body" | sed \
     -e 's|/opt/zapret2/files/fake/|/etc/nfqws/blobs/|g' \
     -e 's|/opt/zapret2/ipset/zapret-hosts-google\.txt|/etc/nfqws/lists/list-google.txt|g' \
@@ -348,7 +356,32 @@ flowseal_nfqws1_options() {
     -e 's|/opt/zapret2/ipset/zapret-ip-user\.txt|/etc/nfqws/lists/ipset-all.txt|g' \
     -e 's|/opt/zapret2/ipset/|/etc/nfqws/lists/|g')
 
-  awk -v bfile="$tmp_blobs" '
+  printf '%s\n' "$body" | awk -v bfile="$tmp_blobs" '
+    function add_fool(f) {
+      if (index("," fooling ",", "," f ",") == 0)
+        fooling = (fooling == "" ? f : fooling "," f)
+    }
+    function add_act(a) {
+      if (a == "drop" || a == "circular" || a == "tls_watchdog" || a == "yt_cdn_observe" || a == "wssize" || a == "wssize_fixer" || a == "wssize_compensate" || a == "wssize_first_retry") return
+      if (index("," acts ",", "," a ",") == 0)
+        acts = (acts == "" ? a : acts "," a)
+    }
+    function reset_prof() {
+      acts = ""; fooling = ""; out = ""; ttl = ""; drop_ttl = 0
+      is_udp = 0; is_http = 0; is_tls = 0; is_disc = 0
+    }
+    function flush_prof() {
+      if (acts != "") out = out " --dpi-desync=" acts
+      if (fooling != "") out = out " --dpi-desync-fooling=" fooling
+      if (ttl != "") out = out " --dpi-desync-ttl=" ttl
+      else if (drop_ttl) out = out " --dpi-desync-ttl=1"
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
+      if (out != "") {
+        if (printed++) printf " --new "
+        printf "%s", out
+      }
+      reset_prof()
+    }
     BEGIN {
       if (bfile != "") {
         while ((getline line < bfile) > 0) {
@@ -360,25 +393,15 @@ flowseal_nfqws1_options() {
         }
         close(bfile)
       }
-      RS = "[[:space:]]+--new([[:space:]]+|$)"
-    }
-    function add_fool(f) {
-      if (index("," fooling ",", "," f ",") == 0)
-        fooling = (fooling == "" ? f : fooling "," f)
-    }
-    function add_act(a) {
-      if (a == "drop" || a == "circular" || a == "tls_watchdog" || a == "yt_cdn_observe" || a == "wssize" || a == "wssize_fixer" || a == "wssize_compensate" || a == "wssize_first_retry") return
-      if (index("," acts ",", "," a ",") == 0)
-        acts = (acts == "" ? a : acts "," a)
+      reset_prof()
     }
     {
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "")
-      if ($0 == "") next
-      n = split($0, tok, /[[:space:]]+/)
-      acts = ""; fooling = ""; out = ""
-      is_udp = 0; is_http = 0; is_tls = 0; is_disc = 0
-      for (i = 1; i <= n; i++) {
-        t = tok[i]
+      for (i = 1; i <= NF; i++) {
+        t = $i
+        if (t == "--new") {
+          flush_prof()
+          continue
+        }
         if (t ~ /^--filter-udp=/ || t ~ /^--filter-l7=quic/) is_udp = 1
         if (t ~ /^--filter-l7=.*(discord|stun)/) is_disc = 1
         if (t ~ /^--filter-tcp=80$/ || t ~ /^--filter-l7=http$/) is_http = 1
@@ -390,10 +413,10 @@ flowseal_nfqws1_options() {
           act = parts[1]
           if (act == "drop") {
             add_act("fake")
-            out = out " --dpi-desync-ttl=1"
-            continue
+            drop_ttl = 1
+          } else {
+            add_act(act)
           }
-          add_act(act)
           for (j = 2; j <= m; j++) {
             p = parts[j]
             if (p ~ /^repeats=/) out = out " --dpi-desync-repeats=" substr(p, 9)
@@ -401,7 +424,8 @@ flowseal_nfqws1_options() {
             else if (p ~ /^seqovl=/) out = out " --dpi-desync-split-seqovl=" substr(p, 8)
             else if (p ~ /^seqovl_pattern=/) {
               bn = substr(p, 16)
-              bp = (bn in blobs ? blobs[bn] : "/etc/nfqws/blobs/" bn ".bin")
+              if (bn ~ /^0x/) bp = bn
+              else bp = (bn in blobs ? blobs[bn] : "/etc/nfqws/blobs/" bn ".bin")
               out = out " --dpi-desync-split-seqovl-pattern=" bp
             } else if (p ~ /^blob=/) {
               bn = substr(p, 6)
@@ -411,7 +435,7 @@ flowseal_nfqws1_options() {
               else if (is_udp) out = out " --dpi-desync-fake-quic=" bp
               else if (is_http && !is_tls) out = out " --dpi-desync-fake-http=" bp
               else out = out " --dpi-desync-fake-tls=" bp
-            } else if (p ~ /^ip_ttl=/) out = out " --dpi-desync-ttl=" substr(p, 8)
+            } else if (p ~ /^ip_ttl=/) ttl = substr(p, 8)
             else if (p ~ /^ip_autottl=/) out = out " --dpi-desync-autottl=" substr(p, 12)
             else if (p ~ /^ip_id=/) out = out " --ip-id=" substr(p, 7)
             else if (p == "badsum") add_fool("badsum")
@@ -425,17 +449,11 @@ flowseal_nfqws1_options() {
           out = out " " t
         }
       }
-      if (acts != "") out = out " --dpi-desync=" acts
-      if (fooling != "") out = out " --dpi-desync-fooling=" fooling
-      gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
-      if (out != "") {
-        if (printed++) printf " --new "
-        printf "%s", out
-      }
     }
-  ' <<EOF
-$body
-EOF
+    END {
+      flush_prof()
+    }
+  '
 }
 
 nfqws1_apply_flowseal_bat() {
@@ -444,9 +462,9 @@ nfqws1_apply_flowseal_bat() {
   if [ "$gf_on" -eq 1 ]; then
     gf_tcp="1024-65535"; gf_udp="1024-65535"
   fi
-  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | tr -d '\r' | \
     sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
-  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | tr -d '\r' | \
     sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
   [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"

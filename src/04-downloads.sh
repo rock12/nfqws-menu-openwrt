@@ -213,7 +213,9 @@ blob_expected_sha256() {
   [ -f "$BLOBS_SUMS_CACHE" ] || return 1
   awk -v n="$name" '
     {
+      sub(/\r$/, "")
       f = $2
+      sub(/^\*/, "", f)
       sub(/^.*\//, "", f)
       if (f == n) { print $1; exit }
     }

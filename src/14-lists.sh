@@ -277,7 +277,7 @@ menu_blobs() {
 
     # Список доступных blobs из SHA256SUMS
     local avail j=0 amap="" ab
-    avail=$(awk '{f=$2; sub(/^.*\//,"",f); if (f ~ /\.bin$/) print f}' "$BLOBS_SUMS_CACHE" | sort -u)
+    avail=$(awk '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); sub(/^.*\//,"",f); if (f ~ /\.bin$/) print f}' "$BLOBS_SUMS_CACHE" | sort -u)
     echo
     printf '%s\n' "${BOLD}── Доступные blobs в репозитории ──${NC}"
     for ab in $avail; do
@@ -304,7 +304,7 @@ menu_blobs() {
         continue
       fi
       if [ -s "$BLOBS_SUMS_CACHE" ]; then
-        expected_sum=$(awk -v fn="$new_name" '{f=$2; sub(/^.*\//,"",f); if (f == fn) {print $1; exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null)
+        expected_sum=$(awk -v fn="$new_name" '{sub(/\r$/,""); f=$2; sub(/^\*/,"",f); sub(/^.*\//,"",f); if (f == fn) {print $1; exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null)
         if [ -n "$expected_sum" ]; then
           got_sum=$(file_sha256 "$tmp_blob" 2>/dev/null || true)
           if [ -n "$got_sum" ] && [ "$got_sum" != "$expected_sum" ]; then

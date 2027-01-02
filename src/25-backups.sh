@@ -301,8 +301,11 @@ backup_export() {
   local picked="" out
   backup_pick && backup_verify "$picked" || return 1
   out=$(mktemp -d /tmp/nfqws-export.XXXXXX) || return 1
-  atomic_copy "$MENU_TMPDIR/selected.tar.gz" "$out/config.tar.gz" 600 &&
-    (cd "$out" && sha256sum config.tar.gz > config.tar.gz.sha256) || return 1
+  if ! atomic_copy "$MENU_TMPDIR/selected.tar.gz" "$out/config.tar.gz" 600 ||
+     ! (cd "$out" && umask 077 && sha256sum config.tar.gz > config.tar.gz.sha256); then
+    rm -rf "$out"
+    return 1
+  fi
   info "Скачайте архив и сумму по SCP из $out. Архив содержит частные данные."
 }
 

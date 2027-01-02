@@ -190,20 +190,26 @@ _zapret2_apply_flowseal_bat() {
   fi
 
   local tcp_ports udp_ports
-  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+  tcp_ports=$(sed -n 's/.*--wf-tcp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | tr -d '\r' | \
     sed -e "s|%GameFilterTCP%|${gf_tcp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
-  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | \
+  udp_ports=$(sed -n 's/.*--wf-udp-out=\([^ ]*\).*/\1/p' "$tmp_bat" | head -1 | tr -d '\r' | \
     sed -e "s|%GameFilterUDP%|${gf_udp}|g" -e 's/["^]//g' -e 's/,,*/,/g' -e 's/^,//; s/,$//')
   [ -z "$tcp_ports" ] && tcp_ports="80,443,2053,2083,2087,2096,8443"
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
-  local body_opt
-  body_opt=$(flowseal_options "$tmp_bat" "$gf_on" "$MENU_TMPDIR/flowseal_opt.txt") || { error "Неподдерживаемые параметры Flowseal для OpenWrt."; return 1; }
+  local body_opt raw_opt="$MENU_TMPDIR/flowseal_opt.txt"
+  if ! body_opt=$(flowseal_options "$tmp_bat" "$gf_on" "$raw_opt"); then
+    rm -f "$raw_opt" 2>/dev/null || true
+    error "Неподдерживаемые параметры Flowseal для OpenWrt."
+    return 1
+  fi
+  rm -f "$raw_opt" 2>/dev/null || true
   local blob_args="" bname bfile fake_dir="/opt/zapret2/files/fake" list_dir="/opt/zapret2/ipset"
   mkdir -p "$fake_dir" "$list_dir"
   local used_blobs
   used_blobs=$(printf '%s' "$body_opt" | grep -oE '(blob|seqovl_pattern)=[a-zA-Z0-9_-]+' | cut -d= -f2 | sort -u)
   for bname in $used_blobs; do
+    case "$bname" in 0x*) continue ;; esac
     bfile=$(awk -F'"' -v k="$bname" '$0 ~ "^[[:space:]]*" k "[[:space:]]*=" {print $2; exit}' "$tmp_blobs" 2>/dev/null)
     bfile=$(_safe_filename "$bfile") || continue
     if [ -n "$bfile" ]; then

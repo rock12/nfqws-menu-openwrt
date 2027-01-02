@@ -151,19 +151,24 @@ star_sha=$(file_sha256 "$d/owrt/nfqws-menu.sh")
 printf '%s *nfqws-menu.sh\n' "$star_sha" > "$d/owrt/SHA256SUMS"
 menu_update_self >/dev/null
 cmp "$d/owrt/nfqws-menu.sh" "$d/self.sh"
+printf 'SCRIPT_VERSION="1.0.83-openwrt"\necho crlf\n' > "$d/owrt/nfqws-menu.sh"
+crlf_sha=$(file_sha256 "$d/owrt/nfqws-menu.sh")
+printf '%s *nfqws-menu.sh\r\n' "$crlf_sha" > "$d/owrt/SHA256SUMS"
+menu_update_self >/dev/null
+cmp "$d/owrt/nfqws-menu.sh" "$d/self.sh"
 printf '0000000000000000000000000000000000000000000000000000000000000000  nfqws-menu.sh\n' > "$d/owrt/SHA256SUMS"
 step=0
 read_menu() { step=$((step + 1)); [ "$step" -eq 1 ] && CHOICE=2 || CHOICE=0; }
 menu_update_self >/dev/null
-grep -q 'echo star' "$d/self.sh"
-echo "PASS menu_update_self SHA256SUMS (standard + binary * + mismatch)"
+grep -q 'echo crlf' "$d/self.sh"
+echo "PASS menu_update_self SHA256SUMS (standard + binary * + CRLF + mismatch)"
 
 # Check both feed formats without calling install/upgrade.
-printf '%s *nfqws-menu.sh\n' "$star_sha" > "$d/owrt/SHA256SUMS"
+printf '%s *nfqws-menu.sh\n' "$crlf_sha" > "$d/owrt/SHA256SUMS"
 cp "$d/updates" "$d/before"
 for PKG_MGR in apk opkg; do
   update_scan > "$d/view"
-  grep -q '1.0.82-openwrt' "$CACHE_DIR/versions"
+  grep -q '1.0.83-openwrt' "$CACHE_DIR/versions"
   grep -q 'v1.0.10' "$CACHE_DIR/versions"
   case "$PKG_MGR" in
     apk) grep -q 'nfqws2-keenetic .*1.6.6-r1' "$d/view" ;;
@@ -212,9 +217,9 @@ read_menu() {
   step=$((step+1))
   case "$step" in 1) CHOICE=7 ;; 2) CHOICE=9 ;; 3) CHOICE=10 ;; *) CHOICE=0 ;; esac
 }
-printf '%s *nfqws-menu.sh\n' "$star_sha" > "$d/owrt/SHA256SUMS"
+printf '%s *nfqws-menu.sh\n' "$crlf_sha" > "$d/owrt/SHA256SUMS"
 menu_update_self > "$d/center"
-grep -q '1.0.82-openwrt' "$d/center"
+grep -q '1.0.83-openwrt' "$d/center"
 grep -q 'Файлов проверено' "$d/center"
 cmp "$d/before" "$d/updates"
 echo 'PASS update center navigation'
