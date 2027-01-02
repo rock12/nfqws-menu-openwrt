@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.87-openwrt
+# Версия: 1.0.88-openwrt
 
-SCRIPT_VERSION="1.0.87-openwrt"
+SCRIPT_VERSION="1.0.88-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -93,10 +93,14 @@ _on_signal() {
   _diag_kill_bg
   exit 130
 }
-trap '_cleanup_tmpdir' EXIT
-trap '_on_signal' INT TERM HUP
-_cleanup_stale_tmp
-mkdir -p "$MENU_TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true
+case "${1:-}" in
+  doctor|doctor-report|d|D) ;;
+  *)
+    trap '_cleanup_tmpdir' EXIT
+    trap '_on_signal' INT TERM HUP
+    _cleanup_stale_tmp
+    mkdir -p "$MENU_TMPDIR" "$MENU_DIR" "$CACHE_DIR" "$STRAT_CACHE_DIR" 2>/dev/null || true ;;
+esac
 
 # ---------------------------------------------------------------------------
 # Логирование и ввод

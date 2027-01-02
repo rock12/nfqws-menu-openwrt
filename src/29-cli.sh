@@ -74,6 +74,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   backups        Менеджер резервных копий
   updates        Центр обновлений (25)
   versions       Проверить версии без установки
+  D, doctor      Локальная диагностика OpenWrt
+  doctor-report  Последний отчёт доктора
   -h, help       Эта справка
 EOF
 }
@@ -93,6 +95,8 @@ dispatch_choice() {
     10|doh)              menu_doh_bypass ;;
     11|blob)             menu_blobs ;;
     12|hosts)            menu_hosts ;;
+    d|D|doctor) doctor_run ;;
+    doctor-report) doctor_report ;;
     network) net_run ;;
     history) net_history ;;
     backup) menu_backup_all ;;
@@ -119,7 +123,7 @@ dispatch_choice() {
 }
 
 if [ "${1:-}" = sync ]; then sync_upstreams; exit $?; fi
-ensure_menu_symlink
+case "${1:-}" in doctor|doctor-report|d|D) ;; *) ensure_menu_symlink ;; esac
 
 CLI_MODE=0
 if [ $# -gt 0 ]; then

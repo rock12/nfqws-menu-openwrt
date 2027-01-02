@@ -23,6 +23,8 @@ jobs:
           bash tests/backups.sh
           busybox ash tests/network.sh
           bash tests/network.sh
+          busybox ash tests/doctor.sh
+          bash tests/doctor.sh
           busybox ash tests/dashboard.sh
           bash tests/dashboard.sh
           busybox ash tests/preflight.sh

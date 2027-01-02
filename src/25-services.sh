@@ -229,6 +229,8 @@ menu_service() {
     echo "  9) Смена зеркал репозиториев OpenWrt"
     echo " 10) Зеркала GitHub (резерв на случай блокировки)"
     echo " 11) Менеджер резервных копий"
+    echo " 12) Доктор OpenWrt"
+    echo " 13) Последний отчёт доктора"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -276,6 +278,8 @@ menu_service() {
       9) menu_openwrt_mirrors ;;
       10) menu_github_mirrors ;;
       11) menu_backups ;;
+      12) doctor_run; pause ;;
+      13) doctor_report; pause ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac

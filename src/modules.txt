@@ -24,6 +24,7 @@
 23-tgws.sh
 24-tools.sh
 25-backups.sh
+25-doctor.sh
 25-services.sh
 26-remove.sh
 27-center.sh

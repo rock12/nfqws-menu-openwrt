@@ -178,8 +178,8 @@ dashboard() {
     tag=$(head -c 32 "$CACHE_DIR/z2-next/version" | grep -E '^v[0-9]+(\.[0-9]+){2,3}$' | head -1)
     [ -z "$tag" ] || printf ' %s↓ zapret2 %s  ·  25 → 5%s\n' "$CYAN" "$tag" "$NC"
   fi
-  if [ "$UI_LANG" = en ]; then printf '%s ── R refresh · I packages ──%s\n' "$DIM" "$NC"
-  else printf '%s ── R обновить · I компоненты ──%s\n' "$DIM" "$NC"; fi
+  if [ "$UI_LANG" = en ]; then printf '%s R refresh · I packages · D doctor%s\n' "$DIM" "$NC"
+  else printf '%s R обновить · I компоненты · D доктор%s\n' "$DIM" "$NC"; fi
 }
 
 dashboard_n2_running() {
