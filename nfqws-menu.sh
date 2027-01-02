@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.89-openwrt
+# Версия: 1.0.90-openwrt
 
-SCRIPT_VERSION="1.0.89-openwrt"
+SCRIPT_VERSION="1.0.90-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -9297,21 +9297,28 @@ menu_width() {
 
 menu_columns() {
   local width=0 items formatted
-  if [ -t 1 ]; then { width=$(menu_width); } 3>&1; fi
+  if [ -t 1 ]; then width=$menu_screen_width; fi
   if [ "$width" -ge 64 ]; then
     items=$(cat)
-    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" 'BEGIN {gap=int(width/2); if(gap<33)gap=33; if(gap>48)gap=48}
+    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" -v color="$CYAN" -v reset="$NC" '
+      BEGIN {
+        gap=int(width/2)-1
+        for(i=0;i<width-1;i++) rule=rule (i==gap ? "+" : "-")
+        print color rule reset
+      }
       NR<=13 {left[NR]=$0; next}
       {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
        for(i=length(w);i<gap;i++) s=s " "
-       print s $0}
-      END {if(NR!=26) exit 1}' 2>/dev/null) && [ -n "$formatted" ]; then
+       print s color "|" reset $0}
+      END {if(NR!=26) exit 1; print color rule reset}' 2>/dev/null) && [ -n "$formatted" ]; then
       printf '%s\n' "$formatted"
     else
       printf '%s\n' "$items"
     fi
   else
+    printf '%s------------------------------%s\n' "$CYAN" "$NC"
     cat
+    printf '%s------------------------------%s\n' "$CYAN" "$NC"
   fi
 }
 
@@ -9352,8 +9359,15 @@ dashboard() {
     up_label=running; down_label=stopped; space_label=free
     sync_label=Sync; none="no data"; absent="No engine · 1 / 2"; check_label=Check
   fi
-  printf '%s NFQWS-MENU %s%s | %s\n' "$BOLD$CYAN" "${SCRIPT_VERSION%-openwrt}" "$NC" "$(printf '%s\n' "$OWRT_RELEASE" | cut -d' ' -f1,2)"
-  printf ' %s | %s · %s\n' "$OWRT_MODEL" "$ARCH" "$PKG_MGR"
+  local title=" NFQWS-MENU ${SCRIPT_VERSION%-openwrt}" device="$OWRT_MODEL | $ARCH · $PKG_MGR"
+  local release
+  release=$(printf '%s\n' "$OWRT_RELEASE" | cut -d' ' -f1,2)
+  printf '%s%s%s | %s' "$BOLD$CYAN" "$title" "$NC" "$release"
+  if [ $((${#title}+${#release}+${#device}+6)) -lt "${menu_screen_width:-0}" ]; then
+    printf ' | %s\n' "$device"
+  else
+    printf '\n %s\n' "$device"
+  fi
   if zapret2_is_installed; then
     dashboard_engine zapret2 zapret2 zapret2_running
     engine=1
@@ -9401,6 +9415,9 @@ dashboard_n2_running() {
 }
 
 draw_menu() {
+  local menu_screen_width
+  { menu_screen_width=$(menu_width); } 3>&1
+  [ "$menu_screen_width" -le 96 ] || menu_screen_width=96
   screen_clear
   dashboard
   if [ "$UI_LANG" = en ]; then

@@ -6,7 +6,7 @@ CACHE_DIR=$d
 mkdir -p "$d/proc/net/netfilter" "$d/z2-next"
 sed "s|/proc/|$d/proc/|g;s|/tmp/nfqws-diagnosis.txt|$d/report|g" src/28-interface.sh > "$d/ui"
 . "$d/ui"
-UI_LANG=ru PKG_MGR=apk ARCH=aarch64 SCRIPT_VERSION=1.0.84-openwrt
+UI_LANG=ru PKG_MGR=apk ARCH=aarch64 SCRIPT_VERSION=1.0.90-openwrt
 OWRT_MODEL='GL.iNet GL-MT6000' OWRT_RELEASE='OpenWrt 25.12 test'
 BOLD='' DIM='' NC='' YELLOW='' GREEN='' RED='' CYAN=''
 pkg_is_installed() { return 1; }
@@ -30,6 +30,16 @@ cat "$d/status"
 for item in 'zapret2 1.0.9  работает' '312/1024' '86 MiB' 'NFQUEUE 1' 'IPv6 +' 'fw4 +' 'DoH +' 'v1.0.10' '01.01 10:30'; do
   grep -Fq "$item" "$d/status"
 done
+menu_width() { echo 80; }
+sed -n '/^menu_columns() {$/,/^}$/p' nfqws-menu.sh | sed 's/\[ -t 1 \]/true/' > "$d/columns"
+. "$d/columns"
+draw_menu > "$d/screen"
+cat "$d/screen"
+LC_ALL=C awk '{gsub(/[\200-\277]/,"")}
+  /^[-]+[+][-]+$/ {if(length!=79 || index($0,"+")!=40) exit 1; bars++}
+  /^ *[0-9]+\)/ {if(index($0,"|")!=40) exit 1; rows++}
+  END {if(NR>23 || bars!=2 || rows!=13) exit 1}' "$d/screen"
+echo 'PASS 80x24 with staged update and input row'
 UI_LANG=en PKG_MGR=opkg
 zapret2_running() { return 1; }
 df() { return 1; }
