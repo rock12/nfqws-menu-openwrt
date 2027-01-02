@@ -9,40 +9,162 @@ update_note() {
   }
 }
 
+normalize_menu_script() {
+  local input="$1"
+  sed 's/\r$//' "$input" > "$input.lf" && sh -n "$input.lf" 2>/dev/null &&
+    grep -Eq '^SCRIPT_VERSION="[0-9][0-9A-Za-z._-]*"$' "$input.lf" &&
+    mv -f "$input.lf" "$input"
+}
+
 inventory_file() {
-  local file="$1" reference="$2" sum="" state
+  local file="$1" ref="$2" url="${3:-}" name sum="" cur="" color="" state="" source=""
   [ -f "$file" ] || return 0
-  if [ "$reference" = hash ]; then sum="$3"
-  elif [ -f "$reference" ]; then sum=$(file_sha256 "$reference" || true); fi
-  if [ -z "$sum" ]; then state="нет эталона"
-  elif [ "$(file_sha256 "$file")" = "$sum" ]; then state="совпадает"
-  else state="отличается"; fi
-  printf ' %s · %s\n' "$state" "$file"
+  name=${file##*/}
   count=$((count+1))
+  if [ "$mode" = fetch ]; then
+    [ -n "$url" ] || return 0
+    printf '  %s\n' "$name"
+    if [ "$url" = manifest ]; then
+      [ -s "$index" ] || { failed=$((failed+1)); return 0; }
+      sum=$(awk -v path="strategies/blobs/$name" '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f==path && length($1)==64 && $1~/^[0-9a-f]+$/){print $1;exit}}' "$index")
+      [ -n "$sum" ] || { warn "В каталоге нет $name"; return 0; }
+    elif download_file "$url" "$scratch" && [ -s "$scratch" ] &&
+         ! head -c 512 "$scratch" | grep -Eiq '<html|<!doctype html'; then
+      sum=$(file_sha256 "$scratch" || true)
+    fi
+    if [ -n "$sum" ] && printf '%s  %s\n' "$sum" "$file" >> "$next"; then
+      matched=$((matched+1))
+    else
+      warn "Не получен эталон $name"
+      failed=$((failed+1))
+    fi
+    return 0
+  fi
+  if [ "$url" = manifest ]; then ref=$BLOBS_SUMS_CACHE; fi
+  if [ -n "$url" ] && [ -s "$refs" ] && [ ! "$ref" -nt "$refs" ]; then
+    sum=$(awk -v path="$file" '$2==path {print $1;exit}' "$refs")
+    [ -z "$sum" ] || source="снимок"
+  fi
+  if [ -z "$sum" ]; then
+    if [ "$url" = manifest ]; then
+      sum=$(blob_expected_sha256 "$name" 2>/dev/null || true)
+    elif [ -n "$ref" ] && [ -f "$ref" ]; then sum=$(file_sha256 "$ref" || true); fi
+    [ -z "$sum" ] || source="кэш"
+  fi
+  if [ ! -r "$file" ] || { [ ! -s "$file" ] && [ "${file##*.}" != txt ] && [ "${file##*.}" != list ]; }; then
+    state='пуст или недоступен'; color=$RED; failed=$((failed+1))
+  elif [ -z "$url" ]; then
+    state='установлен'; color=$DIM; installed=$((installed+1))
+  elif [ -z "$sum" ]; then
+    state='нет эталона'; color=$YELLOW; missing=$((missing+1))
+  else
+    cur=$(file_sha256 "$file" || true)
+    if [ -z "$cur" ]; then state='ошибка SHA-256'; color=$RED; failed=$((failed+1))
+    elif [ "$cur" = "$sum" ]; then state='совпадает'; color=$GREEN; matched=$((matched+1))
+    else state='отличается'; color=$YELLOW; changed=$((changed+1)); fi
+  fi
+  if [ "$heading" != "$section" ]; then printf '\n%s[%s]%s\n' "$CYAN" "$section" "$NC"; heading=$section; fi
+  printf ' %s%s%s · %s\n' "$color" "$state" "$NC" "$name"
+  if [ "$mode" = detail ]; then
+    if [ -z "$cur" ]; then cur=$(file_sha256 "$file" 2>/dev/null || true); fi
+    if [ "$url" = manifest ]; then url="$RAW_BASE/SHA256SUMS"; fi
+    printf '   %s\n' "$file"
+    [ -z "$url" ] || printf '   Источник · %s\n' "$url"
+    [ -z "$sum" ] || printf '   %s SHA-256 · %s\n' "$source" "$sum"
+    [ -z "$cur" ] || printf '   Файл SHA-256 · %s\n' "$cur"
+  fi
 }
 
 update_inventory() {
-  local count=0 v dir file key hash pair
-  echo "Сравнение с последним локальным кэшем"
+  local mode="${1:-summary}" count=0 matched=0 missing=0 changed=0 installed=0 failed=0
+  local v dir file key pair name url section heading="" zdir=/opt/zapret2
+  local refs="$CACHE_DIR/inventory.sha256" next="$MENU_TMPDIR/inventory.next"
+  local scratch="$MENU_TMPDIR/inventory.item" index="$MENU_TMPDIR/inventory.index"
+  if [ "$mode" = fetch ]; then
+    : > "$next" || return 1
+    : > "$index" || return 1
+    if [ -d /etc/nfqws ] || [ -d /etc/nfqws2 ]; then
+      if ! download_file "$RAW_BASE/SHA256SUMS" "$index" ||
+         ! grep -Eq '^[0-9a-f]{64}[[:space:]]+\*?strategies/blobs/' "$index"; then : > "$index"; fi
+    fi
+  else
+    printf '%sИнвентаризация · локальная проверка%s\n' "$BOLD" "$NC"
+    if [ -s "$refs" ]; then printf 'Снимок · %s\n' "$(date -r "$refs" '+%d.%m.%Y %H:%M' 2>/dev/null || echo '?')"; fi
+  fi
+  section="IPSET · zapret2"
+  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt ipset-service.txt:cust4.txt; do
+    key=${pair%%:*}
+    url="$FLOWSEAL_RAW/lists/$key"
+    [ "$key" != ipset-service.txt ] || url="$FLOWSEAL_RAW/.service/$key"
+    inventory_file "$zdir/ipset/${pair#*:}" "$CACHE_DIR/flowseal/$key" "$url"
+  done
+  for file in "$zdir/ipset/"*.txt; do
+    case "${file##*/}" in zapret-hosts-google.txt|zapret-hosts-user.txt|zapret-hosts-user-exclude.txt|zapret-ip-exclude.txt|cust4.txt) continue ;; esac
+    inventory_file "$file" ""
+  done
+  section="LUA · zapret2"
+  for file in "$zdir/lua/"*.lua; do
+    name=${file##*/}
+    case "$name" in
+      quic-upgrade.lua|wssize-compensate.lua|wssize-retry.lua|tls-watchdog.lua|yt-cdn-observe.lua)
+        inventory_file "$file" "$CACHE_DIR/openwrt-lua/$name" "$OPENWRT_RAW_BASE/$name" ;;
+      *) inventory_file "$file" "" ;;
+    esac
+  done
+  section="BLOBS · zapret2"
+  for file in "$zdir/files/fake/"*.bin; do
+    name=${file##*/}
+    case "$name" in
+      tls_clienthello_custom.bin) inventory_file "$file" "" "$OPENWRT_RAW_BASE/$name" ;;
+      *) inventory_file "$file" "" ;;
+    esac
+  done
   for v in 1 2; do
-    dir=$(nfqws_blobs_dir "$v")
-    for file in "$dir/"*.bin; do
-      [ -f "$file" ] || continue
-      hash=$(awk -v n="${file##*/}" '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f==n){print $1;exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null || true)
-      inventory_file "$file" hash "$hash"
-    done
+    section="IPSET · nfqws$v"
     dir=$(nfqws_lists_dir "$v")
     for key in ipset.list ipset_exclude.list google.list; do
-      inventory_file "$dir/$key" "$CACHE_DIR/nfqws-lists/nfqws$v-$key"
+      inventory_file "$dir/$key" "$CACHE_DIR/nfqws-lists/nfqws$v-$key" "$RAW_BASE/strategies/lists/$key"
     done
+    section="BLOBS · nfqws$v"
+    dir=$(nfqws_blobs_dir "$v")
+    for file in "$dir/"*.bin; do inventory_file "$file" "" manifest; done
   done
-  for key in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua tls-watchdog.lua yt-cdn-observe.lua; do
-    inventory_file "/opt/zapret2/lua/$key" "$CACHE_DIR/openwrt-lua/$key"
+  section="LUA · nfqws2"
+  for file in /etc/nfqws2/lua/*.lua; do inventory_file "$file" ""; done
+  section="BLOBS · nfqws1"
+  for file in /etc/nfqws/blobs/*.bin; do inventory_file "$file" ""; done
+  if [ "$mode" = fetch ]; then
+    if [ "$matched" -eq 0 ] || [ "$failed" -ne 0 ]; then
+      warn "Снимок не обновлён. Получено $matched, ошибок $failed. Прежние эталоны сохранены."
+      return 1
+    fi
+    atomic_copy "$next" "$refs" 600 || { error "Снимок не сохранён."; return 1; }
+    info "Получено эталонов — $matched. Рабочие файлы не менялись."
+    return 0
+  fi
+  printf '\nФайлов проверено — %s\n' "$count"
+  printf 'Совпадает %d · отличается %d · ошибок %d\n' "$matched" "$changed" "$failed"
+  printf 'Нет эталона %d · только наличие %d\n' "$missing" "$installed"
+  if [ "$missing" -gt 0 ]; then echo "Нажмите 1 для загрузки эталонов."; fi
+  if [ "$installed" -gt 0 ]; then echo "Установлен — без известного эталона."; fi
+  return 0
+}
+
+inventory_menu() {
+  local mode=summary
+  while :; do
+    screen_clear
+    update_inventory "$mode"
+    echo " 1) Получить эталоны без установки"
+    if [ "$mode" = summary ]; then echo " 2) Пути и контрольные суммы"; else echo " 2) Краткий вид"; fi
+    echo " 0) Назад"
+    read_menu "$LBL_PROMPT" || return 0
+    case "$CHOICE" in
+      1) update_inventory fetch; pause ;;
+      2) if [ "$mode" = summary ]; then mode=detail; else mode=summary; fi ;;
+      0|00|"") return 0 ;;
+    esac
   done
-  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt ipset-service.txt:cust4.txt; do
-    inventory_file "/opt/zapret2/ipset/${pair#*:}" "$CACHE_DIR/flowseal/${pair%%:*}"
-  done
-  echo "Файлов проверено — $count"
 }
 
 update_step() {
@@ -60,6 +182,7 @@ update_step() {
 update_options() {
   local key label flag choice i
   while :; do
+    screen_clear
     echo "Состав ручной и ежедневной синхронизации"
     i=0
     for key in catalog flow lists lua blobs z2 nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
@@ -108,7 +231,7 @@ update_versions() {
     if download_file "$SELF_UPDATE_URL?t=$(date +%s)" "$file" &&
        download_file "$OPENWRT_RAW_BASE/SHA256SUMS?t=$(date +%s)" "$sums"; then
       expected=$(awk '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f=="nfqws-menu.sh"){print $1;exit}}' "$sums")
-      if [ -n "$expected" ] && [ "$(file_sha256 "$file")" = "$expected" ] && sh -n "$file" 2>/dev/null; then
+      if [ -n "$expected" ] && [ "$(file_sha256 "$file")" = "$expected" ] && normalize_menu_script "$file"; then
         latest=$(sed -n 's/^SCRIPT_VERSION="\([0-9][0-9A-Za-z._-]*\)"$/\1/p' "$file" | head -1)
       fi
     fi

@@ -77,6 +77,10 @@ show_installed() {
   [ "$any" -eq 0 ] && printf "  %s\n" "${DIM}${LBL_NONE}${NC}"
 }
 
+screen_clear() {
+  if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then printf '\033[2J\033[H'; fi
+}
+
 menu_width() {
   local size
   # stdin here contains the menu. Query the terminal on stdout instead.
@@ -92,9 +96,10 @@ menu_columns() {
   if [ -t 1 ]; then { width=$(menu_width); } 3>&1; fi
   if [ "$width" -ge 64 ]; then
     items=$(cat)
-    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk 'NR<=13 {left[NR]=$0; next}
+    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" 'BEGIN {gap=int(width/2); if(gap<33)gap=33; if(gap>48)gap=48}
+      NR<=13 {left[NR]=$0; next}
       {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
-       for(i=length(w);i<33;i++) s=s " "
+       for(i=length(w);i<gap;i++) s=s " "
        print s $0}
       END {if(NR!=26) exit 1}' 2>/dev/null) && [ -n "$formatted" ]; then
       printf '%s\n' "$formatted"
@@ -192,7 +197,7 @@ dashboard_n2_running() {
 }
 
 draw_menu() {
-  [ -t 1 ] && printf '\033[2J\033[H'
+  screen_clear
   dashboard
   if [ "$UI_LANG" = en ]; then
     menu_columns <<'END_MENU'

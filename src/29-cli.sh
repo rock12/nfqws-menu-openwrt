@@ -141,6 +141,7 @@ while :; do
   [ -z "$CHOICE" ] && CHOICE="00"
   main_choice="$CHOICE"
   case "$main_choice" in r|R) continue ;; esac
+  case "$main_choice" in 0|00|q|exit) ;; *) screen_clear ;; esac
   dispatch_choice "$main_choice"
   rc=$?
   [ "$rc" -eq 2 ] && break

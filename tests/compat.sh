@@ -33,6 +33,8 @@ echo "PASS $count configs, WAN, queue, IPv6, duplicate flags"
 if [ -n "${2:-}" ]; then
   sed -n '/^flowseal_options() {$/,/^}$/p' nfqws-menu.sh > "$d/flow"
   . "$d/flow"
+  sed -n '/^flowseal_nfqws1_options() {$/,/^}$/p' nfqws-menu.sh > "$d/flow1"
+  . "$d/flow1"
   count=0
   for f in "$2"/general*.bat; do
     tr -d '\r' < "$f" > "$d/input"
@@ -40,8 +42,11 @@ if [ -n "${2:-}" ]; then
       flowseal_options "$d/input" "$gf" "$d/raw" > "$d/options" || { echo "FAIL $f, gf=$gf"; exit 1; }
       grep -q -- '--filter-' "$d/options"
       if grep -Eq -- '--wf-|%[[:alnum:]]+%|/opt/etc/|winws2.exe' "$d/options"; then exit 1; fi
+      flowseal_nfqws1_options "$d/input" "$2/lua/blobs.lua" "$gf" > "$d/options1" || { echo "FAIL v1 $f gf=$gf"; exit 1; }
+      grep -q -- '--filter-' "$d/options1"
+      if grep -Eq -- '--(template|import|blob|lua-init|lua-desync)(=| |$)' "$d/options1"; then exit 1; fi
       count=$((count+1))
     done
   done
-  echo "PASS $count Flowseal conversions"
+  echo "PASS $count Flowseal conversions for each engine"
 fi

@@ -371,6 +371,13 @@ flowseal_nfqws1_options() {
       is_udp = 0; is_http = 0; is_tls = 0; is_disc = 0
     }
     function flush_prof() {
+      if (template_name != "") {
+        if (out == "" || length(out)>8192) exit 1
+        templates[template_name] = out
+        template_name = ""
+        reset_prof()
+        return
+      }
       if (acts != "") out = out " --dpi-desync=" acts
       if (fooling != "") out = out " --dpi-desync-fooling=" fooling
       if (ttl != "") out = out " --dpi-desync-ttl=" ttl
@@ -378,6 +385,7 @@ flowseal_nfqws1_options() {
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
       if (out != "") {
         if (printed++) printf " --new "
+        else if (globals!="") printf "%s ", globals
         printf "%s", out
       }
       reset_prof()
@@ -402,6 +410,31 @@ flowseal_nfqws1_options() {
           flush_prof()
           continue
         }
+        # Expand only named sets of list exclusions, in definition order.
+        if (!printed && out=="" && template_name=="" && t ~ /^--ipcache-(hostname|lifetime)=[0-9]+$/) {
+          globals=(globals=="" ? t : globals " " t)
+          continue
+        }
+        if (t ~ /^--blob=/) {
+          if (t !~ /^--blob=[A-Za-z0-9_-]+:0x[0-9A-Fa-f]+$/) exit 1
+          split(substr(t,8),decl,":")
+          if (length(decl[2])%2 || decl[1] in blobs) exit 1
+          blobs[decl[1]]=decl[2]
+          continue
+        }
+        if (t ~ /^--template=/) {
+          key=substr(t,12)
+          if (key !~ /^[A-Za-z0-9_-]+$/ || key in templates || template_name!="" || out!="" || acts!="") exit 1
+          template_name=key
+          continue
+        }
+        if (t ~ /^--import=/) {
+          key=substr(t,10)
+          if (!(key in templates) || length(out)+length(templates[key])>65535) exit 1
+          out=out templates[key]
+          continue
+        }
+        if (template_name != "" && t !~ /^--(hostlist|ipset)-exclude=/) exit 1
         if (t ~ /^--filter-udp=/ || t ~ /^--filter-l7=quic/) is_udp = 1
         if (t ~ /^--filter-l7=.*(discord|stun)/) is_disc = 1
         if (t ~ /^--filter-tcp=80$/ || t ~ /^--filter-l7=http$/) is_http = 1
@@ -470,6 +503,7 @@ nfqws1_apply_flowseal_bat() {
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
   full_opt=$(flowseal_nfqws1_options "$tmp_bat" "$tmp_blobs" "$gf_on") || { error "Не удалось конвертировать Flowseal .bat для nfqws v1."; return 1; }
+  case "$full_opt" in *'$'*|*'\'*|*'`'*|*'"'*) error "Недопустимые символы в параметрах."; return 1 ;; esac
   [ -n "$full_opt" ] || { error "Пустая стратегия после конвертации."; return 1; }
   if printf '%s\n' "$full_opt" | grep -Eq -- '--(template|import|blob|lua-init)(=| |$)'; then
     error "Файл Flowseal требует v2. Для nfqws v1 выберите родной профиль .conf."
@@ -539,6 +573,7 @@ EOF
     [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || return 1
   }
   keep_openwrt_settings "$conf" "$tmp_conf" || return 1
+  validate_openwrt_strategy "$tmp_conf" 1 || { error "Проверка конфигурации v1 не пройдена."; return 1; }
   strategy_check 1 "$tmp_conf" 0 || return $?
   if [ -f "$conf" ]; then
     cp "$conf" "$old" && backup_file "$conf" || return 1

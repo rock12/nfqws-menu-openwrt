@@ -12,7 +12,10 @@ OPENWRT_RAW_BASE=owrt
 FLOWSEAL_RAW=flow
 mkdir -p "$d/ipset" "$d/etc/nfqws" "$d/etc/nfqws2/blobs" "$d/etc/nfqws2/lists" "$d/z2/lua" "$CACHE_DIR" "$STRAT_CACHE_DIR/nfqws1" "$d/input/strategies/nfqws1" "$d/input/strategies/blobs" "$d/input/strategies/lists" "$d/owrt"
 MENU_DIR=$d
-BOLD='' NC=''
+BOLD='' NC='' DIM='' YELLOW='' GREEN='' RED='' CYAN=''
+for f in screen_clear inventory_menu normalize_menu_script blob_expected_sha256; do
+  sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh >> "$d/functions"
+done
 for f in update_panel update_step update_note update_options update_asset update_versions update_scan update_inventory inventory_file sync_catalog sync_flow_lists stage_z2_release upgrade_openwrt_feeds _sync_extra_assets _safe_filename load_strategy file_sha256 atomic_copy adapt_conf_paths_openwrt validate_openwrt_strategy nfqws_blobs_dir nfqws_lists_dir menu_update_self; do
   sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh | sed "s|/opt/zapret2/ipset/|$d/ipset/|g; s|/opt/zapret2/lua|$d/z2/lua|g; s|/opt/etc/nfqws|OPT_ETC_NFQWS|g; s|/etc/nfqws|$d/etc/nfqws|g; s|OPT_ETC_NFQWS|/opt/etc/nfqws|g" >> "$d/functions"
 done
@@ -151,11 +154,12 @@ star_sha=$(file_sha256 "$d/owrt/nfqws-menu.sh")
 printf '%s *nfqws-menu.sh\n' "$star_sha" > "$d/owrt/SHA256SUMS"
 menu_update_self >/dev/null
 cmp "$d/owrt/nfqws-menu.sh" "$d/self.sh"
-printf 'SCRIPT_VERSION="1.0.83-openwrt"\necho crlf\n' > "$d/owrt/nfqws-menu.sh"
+printf 'SCRIPT_VERSION="1.0.83-openwrt"\r\necho crlf\r\n' > "$d/owrt/nfqws-menu.sh"
 crlf_sha=$(file_sha256 "$d/owrt/nfqws-menu.sh")
 printf '%s *nfqws-menu.sh\r\n' "$crlf_sha" > "$d/owrt/SHA256SUMS"
 menu_update_self >/dev/null
-cmp "$d/owrt/nfqws-menu.sh" "$d/self.sh"
+sed 's/\r$//' "$d/owrt/nfqws-menu.sh" > "$d/normalized"
+cmp "$d/normalized" "$d/self.sh"
 printf '0000000000000000000000000000000000000000000000000000000000000000  nfqws-menu.sh\n' > "$d/owrt/SHA256SUMS"
 step=0
 read_menu() { step=$((step + 1)); [ "$step" -eq 1 ] && CHOICE=2 || CHOICE=0; }
@@ -178,7 +182,7 @@ done
 cmp "$d/before" "$d/updates"
 echo 'bad *nfqws-menu.sh' > "$d/owrt/SHA256SUMS"
 if update_scan >/dev/null; then exit 1; fi
-if grep -q 1.0.82 "$CACHE_DIR/versions"; then exit 1; fi
+if grep -Fq '1.0.83-openwrt' "$CACHE_DIR/versions"; then exit 1; fi
 echo 'PASS read-only versions, apk/opkg and invalid checksum'
 echo custom > "$d/etc/nfqws/a.bin"
 echo custom > "$d/z2/lua/quic-upgrade.lua"

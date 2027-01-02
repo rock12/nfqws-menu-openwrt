@@ -174,3 +174,17 @@ case "$fs1_out" in
   *) echo "FAIL missing ip_ttl=5: $fs1_out" >&2; exit 1 ;;
 esac
 echo "PASS flowseal_nfqws1_options (--new, hex seqovl_pattern, drop+ip_ttl, tmp cleanup)"
+cat > "$d/alias.bat" <<'EOF'
+start winws2.exe --wf-tcp-out=443 ^
+--blob=sample:0x0011 ^
+--template=i --ipset-exclude="%LISTS%ipset-exclude.txt" --new ^
+--template=h --hostlist-exclude="%LISTS%list-exclude.txt" --import=i --new ^
+--filter-tcp=443 --import=h --lua-desync=fake:blob=sample
+EOF
+out=$(flowseal_nfqws1_options "$d/alias.bat" "$d/blobs.lua" 0)
+for opt in --hostlist-exclude= --ipset-exclude= 0x0011; do
+  printf '%s\n' "$out" | grep -q -- "$opt"
+done
+echo '--import=missing' >> "$d/alias.bat"
+if flowseal_nfqws1_options "$d/alias.bat" "$d/blobs.lua" 0 >/dev/null; then exit 1; fi
+echo 'PASS nested exclusions, inline data and unknown import rejection'

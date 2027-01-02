@@ -293,6 +293,7 @@ menu_update_self() {
   [ -f "$url_file" ] && SELF_UPDATE_URL=$(tr -d ' \t\r\n' < "$url_file" 2>/dev/null)
   while :; do
     echo
+    screen_clear
     update_panel
     echo "  1) Очистить кэш"
     echo "  2) Обновить меню"
@@ -307,14 +308,14 @@ menu_update_self() {
     echo "  7) Проверить версии без установки"
     echo "  8) Настроить источники"
     echo "  9) Журнал обновлений"
-    echo " 10) Сравнить Lua, blobs и списки с кэшем"
+    echo " 10) Файлы и эталоны · IPSet, Lua, blobs"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       7) update_scan; pause ;;
       8) update_options ;;
       9) if [ -s "$CACHE_DIR/updates.log" ]; then cat "$CACHE_DIR/updates.log"; else info "Журнал пока пуст."; fi; pause ;;
-      10) update_inventory; pause ;;
+      10) inventory_menu ;;
       6)
         if [ -f "$MENU_DIR/auto-feeds" ]; then
           rm -f "$MENU_DIR/auto-feeds"
@@ -360,12 +361,6 @@ menu_update_self() {
           pause
           continue
         fi
-        tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
-        if ! sh -n "$tmp_self" 2>/dev/null || ! grep -q 'SCRIPT_VERSION=' "$tmp_self" 2>/dev/null; then
-          error "Скачанный файл не прошёл проверку синтаксиса/целостности!"
-          pause
-          continue
-        fi
         if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
           local sums="$MENU_TMPDIR/menu.sums" expected
           download_file "${OPENWRT_RAW_BASE}/SHA256SUMS?t=$(date +%s)" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
@@ -373,6 +368,9 @@ menu_update_self() {
           [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
         else
           confirm_no "Пользовательский URL без проверки SHA256. Продолжить?" || continue
+        fi
+        if ! normalize_menu_script "$tmp_self"; then
+          error "Ошибка синтаксиса или версии скрипта."; pause; continue
         fi
         if ! backup_file "$self_path" || ! atomic_copy "$tmp_self" "$self_path" 755; then
           error "Не удалось записать обновление в ${self_path} (проверьте свободное место)."

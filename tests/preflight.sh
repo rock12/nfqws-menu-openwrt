@@ -4,7 +4,7 @@ d=$(mktemp -d ./diagnosis.XXXXXX)
 trap 'rm -rf "$d"' EXIT
 MENU_TMPDIR=$d
 PKG_MGR=apk
-for f in strategy_check check_note dispatch_choice menu_width menu_columns draw_menu; do
+for f in strategy_check check_note dispatch_choice screen_clear menu_width menu_columns draw_menu; do
   sed -n "/^${f}() {$/,/^}$/p" nfqws-menu.sh |
     sed 's@/tmp/nfqws-diagnosis.txt@"$d"/last@g;s@bin=$(command -v .*@bin=$d/bin@;s@\[ -x @"test" -f @;s@"test" -f "\(.*\)" \]@test -f "\1"@;s@"$bin" --help@sh "$bin" --help@' >> "$d/functions"
 done

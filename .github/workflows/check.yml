@@ -31,6 +31,8 @@ jobs:
           bash tests/preflight.sh
           busybox ash tests/profile.sh
           bash tests/profile.sh
+          busybox ash tests/inventory.sh
+          bash tests/inventory.sh
           busybox ash tests/sync.sh
           bash tests/sync.sh
           shellcheck -s sh -S error tests/check.sh

@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.88-openwrt
+# Версия: 1.0.89-openwrt
 
-SCRIPT_VERSION="1.0.88-openwrt"
+SCRIPT_VERSION="1.0.89-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -2704,6 +2704,13 @@ flowseal_nfqws1_options() {
       is_udp = 0; is_http = 0; is_tls = 0; is_disc = 0
     }
     function flush_prof() {
+      if (template_name != "") {
+        if (out == "" || length(out)>8192) exit 1
+        templates[template_name] = out
+        template_name = ""
+        reset_prof()
+        return
+      }
       if (acts != "") out = out " --dpi-desync=" acts
       if (fooling != "") out = out " --dpi-desync-fooling=" fooling
       if (ttl != "") out = out " --dpi-desync-ttl=" ttl
@@ -2711,6 +2718,7 @@ flowseal_nfqws1_options() {
       gsub(/^[[:space:]]+|[[:space:]]+$/, "", out)
       if (out != "") {
         if (printed++) printf " --new "
+        else if (globals!="") printf "%s ", globals
         printf "%s", out
       }
       reset_prof()
@@ -2735,6 +2743,31 @@ flowseal_nfqws1_options() {
           flush_prof()
           continue
         }
+        # Expand only named sets of list exclusions, in definition order.
+        if (!printed && out=="" && template_name=="" && t ~ /^--ipcache-(hostname|lifetime)=[0-9]+$/) {
+          globals=(globals=="" ? t : globals " " t)
+          continue
+        }
+        if (t ~ /^--blob=/) {
+          if (t !~ /^--blob=[A-Za-z0-9_-]+:0x[0-9A-Fa-f]+$/) exit 1
+          split(substr(t,8),decl,":")
+          if (length(decl[2])%2 || decl[1] in blobs) exit 1
+          blobs[decl[1]]=decl[2]
+          continue
+        }
+        if (t ~ /^--template=/) {
+          key=substr(t,12)
+          if (key !~ /^[A-Za-z0-9_-]+$/ || key in templates || template_name!="" || out!="" || acts!="") exit 1
+          template_name=key
+          continue
+        }
+        if (t ~ /^--import=/) {
+          key=substr(t,10)
+          if (!(key in templates) || length(out)+length(templates[key])>65535) exit 1
+          out=out templates[key]
+          continue
+        }
+        if (template_name != "" && t !~ /^--(hostlist|ipset)-exclude=/) exit 1
         if (t ~ /^--filter-udp=/ || t ~ /^--filter-l7=quic/) is_udp = 1
         if (t ~ /^--filter-l7=.*(discord|stun)/) is_disc = 1
         if (t ~ /^--filter-tcp=80$/ || t ~ /^--filter-l7=http$/) is_http = 1
@@ -2803,6 +2836,7 @@ nfqws1_apply_flowseal_bat() {
   [ -z "$udp_ports" ] && udp_ports="443,19294-19344,50000-50100"
 
   full_opt=$(flowseal_nfqws1_options "$tmp_bat" "$tmp_blobs" "$gf_on") || { error "Не удалось конвертировать Flowseal .bat для nfqws v1."; return 1; }
+  case "$full_opt" in *'$'*|*'\'*|*'`'*|*'"'*) error "Недопустимые символы в параметрах."; return 1 ;; esac
   [ -n "$full_opt" ] || { error "Пустая стратегия после конвертации."; return 1; }
   if printf '%s\n' "$full_opt" | grep -Eq -- '--(template|import|blob|lua-init)(=| |$)'; then
     error "Файл Flowseal требует v2. Для nfqws v1 выберите родной профиль .conf."
@@ -2872,6 +2906,7 @@ EOF
     [ -n "$old_isp" ] && set_conf_var "$tmp_conf" ISP_INTERFACE "$old_isp" 1 || return 1
   }
   keep_openwrt_settings "$conf" "$tmp_conf" || return 1
+  validate_openwrt_strategy "$tmp_conf" 1 || { error "Проверка конфигурации v1 не пройдена."; return 1; }
   strategy_check 1 "$tmp_conf" 0 || return $?
   if [ -f "$conf" ]; then
     cp "$conf" "$old" && backup_file "$conf" || return 1
@@ -8485,40 +8520,162 @@ update_note() {
   }
 }
 
+normalize_menu_script() {
+  local input="$1"
+  sed 's/\r$//' "$input" > "$input.lf" && sh -n "$input.lf" 2>/dev/null &&
+    grep -Eq '^SCRIPT_VERSION="[0-9][0-9A-Za-z._-]*"$' "$input.lf" &&
+    mv -f "$input.lf" "$input"
+}
+
 inventory_file() {
-  local file="$1" reference="$2" sum="" state
+  local file="$1" ref="$2" url="${3:-}" name sum="" cur="" color="" state="" source=""
   [ -f "$file" ] || return 0
-  if [ "$reference" = hash ]; then sum="$3"
-  elif [ -f "$reference" ]; then sum=$(file_sha256 "$reference" || true); fi
-  if [ -z "$sum" ]; then state="нет эталона"
-  elif [ "$(file_sha256 "$file")" = "$sum" ]; then state="совпадает"
-  else state="отличается"; fi
-  printf ' %s · %s\n' "$state" "$file"
+  name=${file##*/}
   count=$((count+1))
+  if [ "$mode" = fetch ]; then
+    [ -n "$url" ] || return 0
+    printf '  %s\n' "$name"
+    if [ "$url" = manifest ]; then
+      [ -s "$index" ] || { failed=$((failed+1)); return 0; }
+      sum=$(awk -v path="strategies/blobs/$name" '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f==path && length($1)==64 && $1~/^[0-9a-f]+$/){print $1;exit}}' "$index")
+      [ -n "$sum" ] || { warn "В каталоге нет $name"; return 0; }
+    elif download_file "$url" "$scratch" && [ -s "$scratch" ] &&
+         ! head -c 512 "$scratch" | grep -Eiq '<html|<!doctype html'; then
+      sum=$(file_sha256 "$scratch" || true)
+    fi
+    if [ -n "$sum" ] && printf '%s  %s\n' "$sum" "$file" >> "$next"; then
+      matched=$((matched+1))
+    else
+      warn "Не получен эталон $name"
+      failed=$((failed+1))
+    fi
+    return 0
+  fi
+  if [ "$url" = manifest ]; then ref=$BLOBS_SUMS_CACHE; fi
+  if [ -n "$url" ] && [ -s "$refs" ] && [ ! "$ref" -nt "$refs" ]; then
+    sum=$(awk -v path="$file" '$2==path {print $1;exit}' "$refs")
+    [ -z "$sum" ] || source="снимок"
+  fi
+  if [ -z "$sum" ]; then
+    if [ "$url" = manifest ]; then
+      sum=$(blob_expected_sha256 "$name" 2>/dev/null || true)
+    elif [ -n "$ref" ] && [ -f "$ref" ]; then sum=$(file_sha256 "$ref" || true); fi
+    [ -z "$sum" ] || source="кэш"
+  fi
+  if [ ! -r "$file" ] || { [ ! -s "$file" ] && [ "${file##*.}" != txt ] && [ "${file##*.}" != list ]; }; then
+    state='пуст или недоступен'; color=$RED; failed=$((failed+1))
+  elif [ -z "$url" ]; then
+    state='установлен'; color=$DIM; installed=$((installed+1))
+  elif [ -z "$sum" ]; then
+    state='нет эталона'; color=$YELLOW; missing=$((missing+1))
+  else
+    cur=$(file_sha256 "$file" || true)
+    if [ -z "$cur" ]; then state='ошибка SHA-256'; color=$RED; failed=$((failed+1))
+    elif [ "$cur" = "$sum" ]; then state='совпадает'; color=$GREEN; matched=$((matched+1))
+    else state='отличается'; color=$YELLOW; changed=$((changed+1)); fi
+  fi
+  if [ "$heading" != "$section" ]; then printf '\n%s[%s]%s\n' "$CYAN" "$section" "$NC"; heading=$section; fi
+  printf ' %s%s%s · %s\n' "$color" "$state" "$NC" "$name"
+  if [ "$mode" = detail ]; then
+    if [ -z "$cur" ]; then cur=$(file_sha256 "$file" 2>/dev/null || true); fi
+    if [ "$url" = manifest ]; then url="$RAW_BASE/SHA256SUMS"; fi
+    printf '   %s\n' "$file"
+    [ -z "$url" ] || printf '   Источник · %s\n' "$url"
+    [ -z "$sum" ] || printf '   %s SHA-256 · %s\n' "$source" "$sum"
+    [ -z "$cur" ] || printf '   Файл SHA-256 · %s\n' "$cur"
+  fi
 }
 
 update_inventory() {
-  local count=0 v dir file key hash pair
-  echo "Сравнение с последним локальным кэшем"
+  local mode="${1:-summary}" count=0 matched=0 missing=0 changed=0 installed=0 failed=0
+  local v dir file key pair name url section heading="" zdir=/opt/zapret2
+  local refs="$CACHE_DIR/inventory.sha256" next="$MENU_TMPDIR/inventory.next"
+  local scratch="$MENU_TMPDIR/inventory.item" index="$MENU_TMPDIR/inventory.index"
+  if [ "$mode" = fetch ]; then
+    : > "$next" || return 1
+    : > "$index" || return 1
+    if [ -d /etc/nfqws ] || [ -d /etc/nfqws2 ]; then
+      if ! download_file "$RAW_BASE/SHA256SUMS" "$index" ||
+         ! grep -Eq '^[0-9a-f]{64}[[:space:]]+\*?strategies/blobs/' "$index"; then : > "$index"; fi
+    fi
+  else
+    printf '%sИнвентаризация · локальная проверка%s\n' "$BOLD" "$NC"
+    if [ -s "$refs" ]; then printf 'Снимок · %s\n' "$(date -r "$refs" '+%d.%m.%Y %H:%M' 2>/dev/null || echo '?')"; fi
+  fi
+  section="IPSET · zapret2"
+  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt ipset-service.txt:cust4.txt; do
+    key=${pair%%:*}
+    url="$FLOWSEAL_RAW/lists/$key"
+    [ "$key" != ipset-service.txt ] || url="$FLOWSEAL_RAW/.service/$key"
+    inventory_file "$zdir/ipset/${pair#*:}" "$CACHE_DIR/flowseal/$key" "$url"
+  done
+  for file in "$zdir/ipset/"*.txt; do
+    case "${file##*/}" in zapret-hosts-google.txt|zapret-hosts-user.txt|zapret-hosts-user-exclude.txt|zapret-ip-exclude.txt|cust4.txt) continue ;; esac
+    inventory_file "$file" ""
+  done
+  section="LUA · zapret2"
+  for file in "$zdir/lua/"*.lua; do
+    name=${file##*/}
+    case "$name" in
+      quic-upgrade.lua|wssize-compensate.lua|wssize-retry.lua|tls-watchdog.lua|yt-cdn-observe.lua)
+        inventory_file "$file" "$CACHE_DIR/openwrt-lua/$name" "$OPENWRT_RAW_BASE/$name" ;;
+      *) inventory_file "$file" "" ;;
+    esac
+  done
+  section="BLOBS · zapret2"
+  for file in "$zdir/files/fake/"*.bin; do
+    name=${file##*/}
+    case "$name" in
+      tls_clienthello_custom.bin) inventory_file "$file" "" "$OPENWRT_RAW_BASE/$name" ;;
+      *) inventory_file "$file" "" ;;
+    esac
+  done
   for v in 1 2; do
-    dir=$(nfqws_blobs_dir "$v")
-    for file in "$dir/"*.bin; do
-      [ -f "$file" ] || continue
-      hash=$(awk -v n="${file##*/}" '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f==n){print $1;exit}}' "$BLOBS_SUMS_CACHE" 2>/dev/null || true)
-      inventory_file "$file" hash "$hash"
-    done
+    section="IPSET · nfqws$v"
     dir=$(nfqws_lists_dir "$v")
     for key in ipset.list ipset_exclude.list google.list; do
-      inventory_file "$dir/$key" "$CACHE_DIR/nfqws-lists/nfqws$v-$key"
+      inventory_file "$dir/$key" "$CACHE_DIR/nfqws-lists/nfqws$v-$key" "$RAW_BASE/strategies/lists/$key"
     done
+    section="BLOBS · nfqws$v"
+    dir=$(nfqws_blobs_dir "$v")
+    for file in "$dir/"*.bin; do inventory_file "$file" "" manifest; done
   done
-  for key in quic-upgrade.lua wssize-compensate.lua wssize-retry.lua tls-watchdog.lua yt-cdn-observe.lua; do
-    inventory_file "/opt/zapret2/lua/$key" "$CACHE_DIR/openwrt-lua/$key"
+  section="LUA · nfqws2"
+  for file in /etc/nfqws2/lua/*.lua; do inventory_file "$file" ""; done
+  section="BLOBS · nfqws1"
+  for file in /etc/nfqws/blobs/*.bin; do inventory_file "$file" ""; done
+  if [ "$mode" = fetch ]; then
+    if [ "$matched" -eq 0 ] || [ "$failed" -ne 0 ]; then
+      warn "Снимок не обновлён. Получено $matched, ошибок $failed. Прежние эталоны сохранены."
+      return 1
+    fi
+    atomic_copy "$next" "$refs" 600 || { error "Снимок не сохранён."; return 1; }
+    info "Получено эталонов — $matched. Рабочие файлы не менялись."
+    return 0
+  fi
+  printf '\nФайлов проверено — %s\n' "$count"
+  printf 'Совпадает %d · отличается %d · ошибок %d\n' "$matched" "$changed" "$failed"
+  printf 'Нет эталона %d · только наличие %d\n' "$missing" "$installed"
+  if [ "$missing" -gt 0 ]; then echo "Нажмите 1 для загрузки эталонов."; fi
+  if [ "$installed" -gt 0 ]; then echo "Установлен — без известного эталона."; fi
+  return 0
+}
+
+inventory_menu() {
+  local mode=summary
+  while :; do
+    screen_clear
+    update_inventory "$mode"
+    echo " 1) Получить эталоны без установки"
+    if [ "$mode" = summary ]; then echo " 2) Пути и контрольные суммы"; else echo " 2) Краткий вид"; fi
+    echo " 0) Назад"
+    read_menu "$LBL_PROMPT" || return 0
+    case "$CHOICE" in
+      1) update_inventory fetch; pause ;;
+      2) if [ "$mode" = summary ]; then mode=detail; else mode=summary; fi ;;
+      0|00|"") return 0 ;;
+    esac
   done
-  for pair in list-google.txt:zapret-hosts-google.txt list-general.txt:zapret-hosts-user.txt list-exclude.txt:zapret-hosts-user-exclude.txt ipset-exclude.txt:zapret-ip-exclude.txt ipset-service.txt:cust4.txt; do
-    inventory_file "/opt/zapret2/ipset/${pair#*:}" "$CACHE_DIR/flowseal/${pair%%:*}"
-  done
-  echo "Файлов проверено — $count"
 }
 
 update_step() {
@@ -8536,6 +8693,7 @@ update_step() {
 update_options() {
   local key label flag choice i
   while :; do
+    screen_clear
     echo "Состав ручной и ежедневной синхронизации"
     i=0
     for key in catalog flow lists lua blobs z2 nfqws-keenetic nfqws2-keenetic nfqws-keenetic-web; do
@@ -8584,7 +8742,7 @@ update_versions() {
     if download_file "$SELF_UPDATE_URL?t=$(date +%s)" "$file" &&
        download_file "$OPENWRT_RAW_BASE/SHA256SUMS?t=$(date +%s)" "$sums"; then
       expected=$(awk '{sub(/\r$/,"");f=$2;sub(/^\*/,"",f);if(f=="nfqws-menu.sh"){print $1;exit}}' "$sums")
-      if [ -n "$expected" ] && [ "$(file_sha256 "$file")" = "$expected" ] && sh -n "$file" 2>/dev/null; then
+      if [ -n "$expected" ] && [ "$(file_sha256 "$file")" = "$expected" ] && normalize_menu_script "$file"; then
         latest=$(sed -n 's/^SCRIPT_VERSION="\([0-9][0-9A-Za-z._-]*\)"$/\1/p' "$file" | head -1)
       fi
     fi
@@ -8943,6 +9101,7 @@ menu_update_self() {
   [ -f "$url_file" ] && SELF_UPDATE_URL=$(tr -d ' \t\r\n' < "$url_file" 2>/dev/null)
   while :; do
     echo
+    screen_clear
     update_panel
     echo "  1) Очистить кэш"
     echo "  2) Обновить меню"
@@ -8957,14 +9116,14 @@ menu_update_self() {
     echo "  7) Проверить версии без установки"
     echo "  8) Настроить источники"
     echo "  9) Журнал обновлений"
-    echo " 10) Сравнить Lua, blobs и списки с кэшем"
+    echo " 10) Файлы и эталоны · IPSet, Lua, blobs"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
       7) update_scan; pause ;;
       8) update_options ;;
       9) if [ -s "$CACHE_DIR/updates.log" ]; then cat "$CACHE_DIR/updates.log"; else info "Журнал пока пуст."; fi; pause ;;
-      10) update_inventory; pause ;;
+      10) inventory_menu ;;
       6)
         if [ -f "$MENU_DIR/auto-feeds" ]; then
           rm -f "$MENU_DIR/auto-feeds"
@@ -9010,12 +9169,6 @@ menu_update_self() {
           pause
           continue
         fi
-        tr -d '\r' < "$tmp_self" > "${tmp_self}.lf" && mv -f "${tmp_self}.lf" "$tmp_self"
-        if ! sh -n "$tmp_self" 2>/dev/null || ! grep -q 'SCRIPT_VERSION=' "$tmp_self" 2>/dev/null; then
-          error "Скачанный файл не прошёл проверку синтаксиса/целостности!"
-          pause
-          continue
-        fi
         if [ "$SELF_UPDATE_URL" = "$OPENWRT_RAW_BASE/nfqws-menu.sh" ]; then
           local sums="$MENU_TMPDIR/menu.sums" expected
           download_file "${OPENWRT_RAW_BASE}/SHA256SUMS?t=$(date +%s)" "$sums" || { error "Нет манифеста обновления."; pause; continue; }
@@ -9023,6 +9176,9 @@ menu_update_self() {
           [ -n "$expected" ] && [ "$(file_sha256 "$tmp_self")" = "$expected" ] || { error "SHA256 не совпадает."; pause; continue; }
         else
           confirm_no "Пользовательский URL без проверки SHA256. Продолжить?" || continue
+        fi
+        if ! normalize_menu_script "$tmp_self"; then
+          error "Ошибка синтаксиса или версии скрипта."; pause; continue
         fi
         if ! backup_file "$self_path" || ! atomic_copy "$tmp_self" "$self_path" 755; then
           error "Не удалось записать обновление в ${self_path} (проверьте свободное место)."
@@ -9125,6 +9281,10 @@ show_installed() {
   [ "$any" -eq 0 ] && printf "  %s\n" "${DIM}${LBL_NONE}${NC}"
 }
 
+screen_clear() {
+  if [ -t 1 ] && [ "${TERM:-}" != dumb ]; then printf '\033[2J\033[H'; fi
+}
+
 menu_width() {
   local size
   # stdin here contains the menu. Query the terminal on stdout instead.
@@ -9140,9 +9300,10 @@ menu_columns() {
   if [ -t 1 ]; then { width=$(menu_width); } 3>&1; fi
   if [ "$width" -ge 64 ]; then
     items=$(cat)
-    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk 'NR<=13 {left[NR]=$0; next}
+    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" 'BEGIN {gap=int(width/2); if(gap<33)gap=33; if(gap>48)gap=48}
+      NR<=13 {left[NR]=$0; next}
       {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
-       for(i=length(w);i<33;i++) s=s " "
+       for(i=length(w);i<gap;i++) s=s " "
        print s $0}
       END {if(NR!=26) exit 1}' 2>/dev/null) && [ -n "$formatted" ]; then
       printf '%s\n' "$formatted"
@@ -9240,7 +9401,7 @@ dashboard_n2_running() {
 }
 
 draw_menu() {
-  [ -t 1 ] && printf '\033[2J\033[H'
+  screen_clear
   dashboard
   if [ "$UI_LANG" = en ]; then
     menu_columns <<'END_MENU'
@@ -9445,6 +9606,7 @@ while :; do
   [ -z "$CHOICE" ] && CHOICE="00"
   main_choice="$CHOICE"
   case "$main_choice" in r|R) continue ;; esac
+  case "$main_choice" in 0|00|q|exit) ;; *) screen_clear ;; esac
   dispatch_choice "$main_choice"
   rc=$?
   [ "$rc" -eq 2 ] && break
