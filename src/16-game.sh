@@ -77,8 +77,9 @@ _gf_toggle_zapret2() {
   if [ ! -f "${MENU_DIR}/z2_gf_orig.ports" ]; then
     printf 'GF_ORIG_TCP="%s"\nGF_ORIG_UDP="%s"\n' "$cur_tcp" "$cur_udp" > "${MENU_DIR}/z2_gf_orig.ports"
   fi
-  case ",$cur_tcp," in *,1024-65535,*) ;; *) cur_tcp="${cur_tcp:+${cur_tcp},}1024-65535" ;; esac
-  case ",$cur_udp," in *,1024-65535,*) ;; *) cur_udp="${cur_udp:+${cur_udp},}1024-65535" ;; esac
+  # Не допускаем пересечения интервалов в nftables (напр. 2053 и 1024-65535): оставляем порты <1024 + 1024-65535
+  cur_tcp=$(printf '%s' "$cur_tcp" | tr ',' '\n' | awk '/^[0-9]+$/ && $1+0 < 1024 {printf "%s,", $1} END {print "1024-65535"}')
+  cur_udp=$(printf '%s' "$cur_udp" | tr ',' '\n' | awk '/^[0-9]+$/ && $1+0 < 1024 {printf "%s,", $1} END {print "1024-65535"}')
 
   local gf_blobs gf_rules new_opt
   gf_blobs="--blob=gf_tls:@${b_tls} --blob=gf_game:@${b_quic}"
