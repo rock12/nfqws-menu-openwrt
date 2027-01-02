@@ -97,7 +97,7 @@ hosts_pick_ytimg() {
       /^Name:/   { in_ans = 1; next }
       in_ans && /^Address/ {
         for (i = 1; i <= NF; i++) {
-          if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+          if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print $i
         }
       }
     '
@@ -174,7 +174,7 @@ hosts_pick_insta() {
       /^Name:/   { in_ans = 1; next }
       in_ans && /^Address/ {
         for (i = 1; i <= NF; i++) {
-          if ($i ~ /^([0-9]{1,3}\.){3}[0-9]{1,3}$/) print $i
+          if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print $i
         }
       }
     '

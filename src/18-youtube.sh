@@ -196,7 +196,7 @@ _yt_apply_custom_profile() {
     if grep -q '# BEGIN nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null && grep -q '# END nfqws-menu YT-Fix' "$n2_conf" 2>/dev/null; then
       sed -i '/# BEGIN nfqws-menu YT-Fix/,/# END nfqws-menu YT-Fix/d' "$n2_conf"
     fi
-    sed -i -E 's|--ipcache-hostname[[:space:]]*||g; s|--lua-init=@/etc/nfqws2/lua/wssize-(compensate|retry)\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
+    sed -i -E 's#--ipcache-hostname[[:space:]]*##g; s#--lua-init=@/etc/nfqws2/lua/wssize-(compensate|retry)\.lua[[:space:]]*##g' "$n2_conf" 2>/dev/null || true
     _trim_trailing_blank_lines "$n2_conf"
     if [ "$mode" = "circular" ]; then
       mkdir -p /etc/nfqws2/lua /etc/nfqws2/lists

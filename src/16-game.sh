@@ -5,7 +5,7 @@
 _gf_z2_strip_opt() {
   local raw="$1" flat globals rest
   flat=$(printf '%s' "$raw" | tr '\r\n' '  ' | sed 's/  */ /g; s/^ //; s/ $//')
-  flat=$(printf '%s' "$flat" | sed -E 's|--blob=gf_(tls|game):[^[:space:]]+[[:space:]]*||g')
+  flat=$(printf '%s' "$flat" | sed -E 's/--blob=gf_(tls|game):[^[:space:]]+[[:space:]]*//g')
   globals=$(printf '%s' "$flat" | grep -oE -- '--(blob|writable|lua-init)=[^[:space:]]+|--ipcache-hostname' 2>/dev/null | tr '\n' ' ' || true)
   rest=$(printf '%s' "$flat" | sed -E 's/--(blob|writable|lua-init)=[^[:space:]]+[[:space:]]*//g; s/--ipcache-hostname[[:space:]]*//g; s/^[[:space:]]+//; s/^--new[[:space:]]+//')
   if [ -n "$rest" ]; then
@@ -35,6 +35,7 @@ _gf_toggle_zapret2() {
   if [ "$action" = "off" ]; then
     uci_set_val "zapret2.config.NFQWS2_OPT" "$clean_opt" || return 1
     if [ -s "${MENU_DIR}/z2_gf_orig.ports" ]; then
+      local GF_ORIG_TCP="" GF_ORIG_UDP=""
       . "${MENU_DIR}/z2_gf_orig.ports" 2>/dev/null || true
       [ -n "${GF_ORIG_TCP:-}" ] && uci_set_val "zapret2.config.NFQWS2_PORTS_TCP" "$GF_ORIG_TCP"
       [ -n "${GF_ORIG_UDP:-}" ] && uci_set_val "zapret2.config.NFQWS2_PORTS_UDP" "$GF_ORIG_UDP"
@@ -159,7 +160,13 @@ TCP_PORTS=80,443,1024:65535
 UDP_PORTS=443,1024:65535
 # END nfqws-menu GameFilter
 EOF
-            sync_blobs_and_lua_for_conf "$conf" "2"
+            if ! sync_blobs_and_lua_for_conf "$conf" "2"; then
+              sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+              _trim_trailing_blank_lines "$conf"
+              error "Не удалось загрузить blobs или списки для Game Filter."
+              pause
+              continue
+            fi
           else
             cat >> "$conf" <<'EOF'
 # BEGIN nfqws-menu GameFilter
@@ -183,10 +190,19 @@ TCP_PORTS=80,443,1024:65535
 UDP_PORTS=443,1024:65535
 # END nfqws-menu GameFilter
 EOF
-            sync_blobs_and_lua_for_conf "$conf" "1"
+            if ! sync_blobs_and_lua_for_conf "$conf" "1"; then
+              sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
+              _trim_trailing_blank_lines "$conf"
+              error "Не удалось загрузить blobs или списки для Game Filter."
+              pause
+              continue
+            fi
           fi
-          service_restart "$init_s"
-          info "Game Filter включён (TCP/UDP 1024-65535), сервис перезапущен."
+          if service_restart "$init_s"; then
+            info "Game Filter включён (TCP/UDP 1024-65535), сервис перезапущен."
+          else
+            warn "Game Filter записан в конфиг, но перезапуск сервиса не удался."
+          fi
         fi
         pause
         ;;
@@ -199,8 +215,11 @@ EOF
             sed -i '/# BEGIN nfqws-menu GameFilter/,/# END nfqws-menu GameFilter/d' "$conf"
           fi
           _trim_trailing_blank_lines "$conf"
-          service_restart "$init_s"
-          info "Game Filter выключен, восстановлены порты из стратегии."
+          if service_restart "$init_s"; then
+            info "Game Filter выключен, восстановлены порты из стратегии."
+          else
+            warn "Game Filter удалён из конфига, но перезапуск сервиса не удался."
+          fi
         fi
         pause
         ;;
