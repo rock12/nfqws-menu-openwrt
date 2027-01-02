@@ -175,7 +175,7 @@ _yt_apply_custom_profile() {
   local z2_bak="${MENU_DIR}/z2_yt_orig.opt"
   local applied=0
 
-  if [ "$mode" != off ] && [ ! -f "$n2_conf" ] && ! zapret2_is_installed &&
+  if [ "$mode" != off ] && ! { [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; } && ! zapret2_is_installed &&
      [ ! -f /etc/config/zapret2 ] && ! uci -q get zapret2.config >/dev/null 2>&1; then
     if pkg_is_installed nfqws2-keenetic; then
       error "Пакет nfqws2-keenetic есть, но отсутствует $n2_conf."
@@ -189,7 +189,7 @@ _yt_apply_custom_profile() {
   fi
 
   # 1) nfqws2-keenetic
-  if [ -f "$n2_conf" ]; then
+  if [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; then
     local live_conf="$n2_conf"
     n2_conf="$MENU_TMPDIR/yt.conf"
     cp "$live_conf" "$n2_conf" || return 1
@@ -528,7 +528,7 @@ _yt_toggle_cdn_observer() {
   fi
 
   if [ "$is_on" -eq 1 ]; then
-    if [ -f "$n2_conf" ]; then
+    if [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; then
       backup_file "$n2_conf"
       awk '/^# BEGIN nfqws-menu YT-Observe/{skip=1;next}/^# END nfqws-menu YT-Observe/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_obs.tmp" && mv -f "${MENU_TMPDIR}/n2_obs.tmp" "$n2_conf"
       sed -i -E 's|--writable=/tmp/nfqws2-yt-observe[[:space:]]*||g; s|--lua-init=yt_cdn_observe_mode='\''log_add'\''[[:space:]]*||g; s|--lua-init=yt_cdn_list_path='\''[^'\'']*'\''[[:space:]]*||g; s|--lua-init=@/etc/nfqws2/lua/yt-cdn-observe\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
@@ -562,7 +562,7 @@ _yt_toggle_cdn_observer() {
     fi
   fi
 
-  if [ -f "$n2_conf" ]; then
+  if [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; then
     local svc_user="nobody"
     svc_user=$(sed -nE 's/^USER="?([^"[:space:]]+)"?.*/\1/p' "$n2_conf" 2>/dev/null | head -1)
     [ -z "$svc_user" ] && svc_user="nobody"
@@ -693,7 +693,7 @@ _yt_toggle_tls_watchdog() {
       ;;
     5)
       [ "$is_on" -eq 1 ] || return 0
-      if [ -f "$n2_conf" ]; then
+      if [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; then
         backup_file "$n2_conf"
         awk '/^# BEGIN nfqws-menu YT-Watchdog/{skip=1;next}/^# END nfqws-menu YT-Watchdog/{skip=0;next}!skip' "$n2_conf" > "${MENU_TMPDIR}/n2_wd.tmp" && mv -f "${MENU_TMPDIR}/n2_wd.tmp" "$n2_conf"
         sed -i -E 's|--lua-init=@/etc/nfqws2/lua/tls-watchdog\.lua[[:space:]]*||g' "$n2_conf" 2>/dev/null || true
@@ -733,7 +733,7 @@ _yt_toggle_tls_watchdog() {
     fi
   fi
 
-  if [ -f "$n2_conf" ]; then
+  if [ -f "$n2_conf" ] && [ -x /etc/init.d/nfqws2-keenetic ]; then
     mkdir -p /etc/nfqws2/lua
     cp -f "$tmp_lua" /etc/nfqws2/lua/tls-watchdog.lua
     chmod 0644 /etc/nfqws2/lua/tls-watchdog.lua

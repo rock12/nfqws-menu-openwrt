@@ -121,6 +121,12 @@ install_nfqws_package() {
   else
     pkg_install "$target" || return 1
   fi
+  # apk extracts files with mtime=0 (1970-01-01); nfqws treats st_mtime==0 as unreadable.
+  if [ "$target" = nfqws-keenetic ]; then
+    touch /etc/nfqws/*.list /etc/nfqws/*.bin 2>/dev/null || true
+  elif [ "$target" = nfqws2-keenetic ]; then
+    touch /etc/nfqws2/lists/*.list /etc/nfqws2/blobs/*.bin /etc/nfqws2/lua/*.lua 2>/dev/null || true
+  fi
   pkg_is_installed "$target" && "/etc/init.d/$target" enable &&
     service_restart "/etc/init.d/$target" || { error "Проверьте установку $target."; return 1; }
   info "$target установлен, команда перезапуска выполнена."
@@ -135,7 +141,13 @@ install_web() {
   install_deps || return 1
   setup_nfqws_openwrt_repo "nfqws-keenetic-web" || return 1
   if pkg_install nfqws-keenetic-web; then
-    /etc/init.d/nfqws-keenetic-web enable && service_restart /etc/init.d/nfqws-keenetic-web || return 1
+    local web_init=""
+    if [ -x /etc/init.d/nfqws-keenetic-web ]; then
+      web_init="/etc/init.d/nfqws-keenetic-web"
+    elif [ -x /etc/init.d/lighttpd ]; then
+      web_init="/etc/init.d/lighttpd"
+    fi
+    [ -n "$web_init" ] && "$web_init" enable && service_restart "$web_init" || return 1
     local lan_ip
     lan_ip=$(uci get network.lan.ipaddr 2>/dev/null | awk '{print $1}' | cut -d/ -f1)
     [ -z "$lan_ip" ] && lan_ip="<IP-роутера>"

@@ -268,7 +268,11 @@ menu_service() {
       4)
         [ -x /etc/init.d/nfqws-keenetic ] && /etc/init.d/nfqws-keenetic restart && info "nfqws-keenetic перезапущен"
         [ -x /etc/init.d/nfqws2-keenetic ] && /etc/init.d/nfqws2-keenetic restart && info "nfqws2-keenetic перезапущен"
-        [ -x /etc/init.d/nfqws-keenetic-web ] && /etc/init.d/nfqws-keenetic-web restart && info "nfqws-keenetic-web перезапущен"
+        if [ -x /etc/init.d/nfqws-keenetic-web ]; then
+          /etc/init.d/nfqws-keenetic-web restart && info "nfqws-keenetic-web перезапущен"
+        elif pkg_is_installed nfqws-keenetic-web && [ -x /etc/init.d/lighttpd ]; then
+          /etc/init.d/lighttpd restart && info "lighttpd (nfqws-keenetic-web) перезапущен"
+        fi
         pause
         ;;
       5) toggle_flow_offload_fix; pause ;;
