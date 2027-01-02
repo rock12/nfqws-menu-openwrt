@@ -7,7 +7,7 @@ root="$base/router"
 MENU_TMPDIR="$(pwd)/$base/tmp"
 MENU_DIR="$base/archive"
 mkdir -p "$root/etc/nfqws" "$base/tmp" "$MENU_DIR" "$base/work"
-sed 's|"/\$file"|"$root/$file"|g;s|"/\$d"|"$root/$d"|g;s@cd / @cd "$root" @g;s@/tmp/nfqws-restore.lock@"$base/lock"@g;s@"/etc/init.d/@"$root/etc/init.d/@g' src/25-backups.sh > "$d/library"
+sed 's|"/\$file"|"$root/$file"|g;s|"/\$d"|"$root/$d"|g;s@cd / @cd "$root" @g;s@/tmp/nfqws-restore.lock@"$base/lock"@g;s@"/etc/init.d/@"$root/etc/init.d/@g;s@/tmp/nfqws-recovery@\$base/recovery@g;s@/tmp/nfqws-upstream.lock@\$base/sync.lock@g' src/25-backups.sh > "$d/library"
 . "$d/library"
 info() { :; }
 warn() { :; }
@@ -25,6 +25,10 @@ picked=$(backup_list | head -1)
 backup_verify "$picked"
 echo old > "$root/etc/nfqws/test"
 rm "$root/etc/nfqws/extra"
+read_menu() { CHOICE=1; }
+backup_compare compare > "$d/preview"
+grep -q 'nfqws/test' "$d/preview"
+[ ! -d "$base/lock" ]
 restore_prepare "$base/work"
 grep -qx old "$root/etc/nfqws/test"
 rc=0

@@ -259,7 +259,7 @@ restore_start() {
 }
 
 backup_compare() (
-  local picked="" dir handed_off=0
+  picked="" dir="" handed_off=0
   umask 077
   backup_pick && backup_verify "$picked" || exit 1
   mkdir /tmp/nfqws-restore.lock 2>/dev/null || { error "Восстановление уже выполняется."; exit 1; }

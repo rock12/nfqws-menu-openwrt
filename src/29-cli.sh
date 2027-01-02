@@ -72,6 +72,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   history        История замеров сети
   backup         Создать копию данных приложений
   backups        Менеджер резервных копий
+  updates        Центр обновлений (25)
+  versions       Проверить версии без установки
   -h, help       Эта справка
 EOF
 }
@@ -108,7 +110,8 @@ dispatch_choice() {
     21|S|s)             menu_service ;;
     23|77)              menu_change_language ;;
     24|88)              menu_remove ;;
-    25|99)              menu_update_self ;;
+    25|99|updates)      menu_update_self ;;
+    versions)           update_scan ;;
     22|u|U)             pkg_update ;;
     0|00|q|exit)     return 2 ;;
     *)               warn "Неизвестный пункт: $1"; return 1 ;;

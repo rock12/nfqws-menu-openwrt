@@ -220,7 +220,7 @@ draw_menu() {
  22) Upgrade packages
  23) Language
  24) Remove packages
- 25) Menu and updates
+ 25) Update center
   0) Exit
 END_MENU
   else
@@ -249,7 +249,7 @@ END_MENU
  22) Обновить пакеты
  23) Язык
  24) Удалить пакеты
- 25) Меню и автообновления
+ 25) Центр обновлений
   0) Выход
 END_MENU
   fi
