@@ -66,6 +66,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   23, 77             Смена языка интерфейса (RU / EN)
   24, 88             Удаление пакетов
   25, 99             Очистить кэш / обновить скрипт
+  R, status      Состояние роутера
+  I, info        Установленные компоненты
   -h, help       Эта справка
 EOF
 }
@@ -90,6 +92,8 @@ dispatch_choice() {
     15|tgws|tg)          run_tgws ;;
     16|dpi|dpi-detector) run_dpi_detector ;;
     17|awg)              run_awg_install ;;
+    r|R|status) dashboard ;;
+    i|I|info) show_installed; return 0 ;;
     18|check) check_current ;;
     19|report) [ -f /tmp/nfqws-diagnosis.txt ] && [ ! -L /tmp/nfqws-diagnosis.txt ] && cat /tmp/nfqws-diagnosis.txt || warn "Нет отчёта. Запустите пункт 18." ;;
     20|hdp|doh-proxy)       menu_doh_proxy ;;
@@ -121,6 +125,7 @@ while :; do
   read_menu "${LBL_PROMPT}" || break
   [ -z "$CHOICE" ] && CHOICE="00"
   main_choice="$CHOICE"
+  case "$main_choice" in r|R) continue ;; esac
   dispatch_choice "$main_choice"
   rc=$?
   [ "$rc" -eq 2 ] && break

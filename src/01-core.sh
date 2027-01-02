@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.83-openwrt
+# Версия: 1.0.84-openwrt
 
-SCRIPT_VERSION="1.0.83-openwrt"
+SCRIPT_VERSION="1.0.84-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"

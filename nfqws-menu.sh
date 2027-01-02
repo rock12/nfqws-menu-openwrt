@@ -2,9 +2,9 @@
 # nfqws-menu.sh — интерактивное меню установки и управления
 # nfqws-keenetic / nfqws2-keenetic / nfqws-keenetic-web и warpscout для OpenWrt
 # Порт: https://github.com/rndnaame/nfqws-menu (OpenWrt Edition)
-# Версия: 1.0.83-openwrt
+# Версия: 1.0.84-openwrt
 
-SCRIPT_VERSION="1.0.83-openwrt"
+SCRIPT_VERSION="1.0.84-openwrt"
 export PATH="${PATH:-/usr/bin:/bin}:/usr/sbin:/sbin:/usr/bin:/bin"
 REPO="rndnaame/nfqws-menu"
 BRANCH="main"
@@ -8358,22 +8358,94 @@ menu_columns() {
   fi
 }
 
+dashboard_resources() {
+  local mem="?" disk="?" queues="?" ipv6="?" fw="?" free
+  if [ -r /proc/meminfo ]; then
+    mem=$(awk '/^MemTotal:/ {t=$2} /^MemAvailable:/ {a=$2; seen=1}
+      END {if(seen && t>0 && a<=t) printf "%d/%d",int((t-a)/1024),int(t/1024); else print "?"}' /proc/meminfo)
+  fi
+  free=$(df -kP /overlay 2>/dev/null | awk 'NR==2 {print $4}')
+  case "$free" in ''|*[!0-9]*) ;; *) disk=$((free/1024)) ;; esac
+  if [ -r /proc/net/netfilter/nfnetlink_queue ]; then
+    queues=$(awk 'NF {n++} END {print n+0}' /proc/net/netfilter/nfnetlink_queue)
+  fi
+  if [ -r /proc/net/if_inet6 ]; then
+    ipv6=$(awk '$6!="lo" && $4=="00" {found=1} END {print found ? "+" : "-"}' /proc/net/if_inet6)
+  fi
+  if command -v nft >/dev/null 2>&1; then
+    nft list table inet fw4 >/dev/null 2>&1 && fw=+ || fw=-
+  fi
+  printf ' RAM %s MiB  |  %s %s MiB\n' "$mem" "$space_label" "$disk"
+  printf ' NFQUEUE %s  |  IPv6 %s  |  fw4 %s\n' "$queues" "$ipv6" "$fw"
+}
+
+dashboard_engine() {
+  local pkg="$1" title="$2" state="$RED$down_label$NC" version
+  shift 2
+  version=$(pkg_version "$pkg" 2>/dev/null || true)
+  if "$@"; then state="$GREEN$up_label$NC"; fi
+  printf ' %s %s  %s\n' "$title" "${version:-?}" "$state"
+}
+
+dashboard() {
+  local up_label="работает" down_label="остановлен" space_label="свободно"
+  local sync_label="Синхр." none="нет данных" absent="Нет движков · 1 / 2"
+  local sync="" tag="" engine=0 off="?" dns="-" checked="" check_label="Тест"
+  if [ "$UI_LANG" = en ]; then
+    up_label=running; down_label=stopped; space_label=free
+    sync_label=Sync; none="no data"; absent="No engine · 1 / 2"; check_label=Check
+  fi
+  printf '%s NFQWS-MENU %s%s | %s\n' "$BOLD$CYAN" "${SCRIPT_VERSION%-openwrt}" "$NC" "$(printf '%s\n' "$OWRT_RELEASE" | cut -d' ' -f1,2)"
+  printf ' %s | %s · %s\n' "$OWRT_MODEL" "$ARCH" "$PKG_MGR"
+  if zapret2_is_installed; then
+    dashboard_engine zapret2 zapret2 zapret2_running
+    engine=1
+  fi
+  if pkg_is_installed nfqws-keenetic; then
+    dashboard_engine nfqws-keenetic nfqws nfqws_service_running 1
+    engine=1
+  fi
+  if pkg_is_installed nfqws2-keenetic; then
+    dashboard_engine nfqws2-keenetic nfqws2 dashboard_n2_running
+    engine=1
+  fi
+  [ "$engine" = 1 ] || printf ' %s\n' "$absent"
+  dashboard_resources
+  pidof https-dns-proxy >/dev/null 2>&1 && dns=+
+  if flow_offload_fix_applied; then off=FIX
+  elif flow_offload_enabled; then off="$YELLOW! 21 → 5$NC"
+  else off=OFF; fi
+  printf ' DoH %s  |  Flow Offload %s\n' "$dns" "$off"
+  if [ "$engine" = 1 ] && ! check_nfqueue_kmods; then
+    printf ' %s[!] kmod-nfnetlink-queue / kmod-nft-queue%s\n' "$YELLOW" "$NC"
+  fi
+  if [ -s "$CACHE_DIR/last-sync" ]; then
+    sync=$(date -r "$CACHE_DIR/last-sync" '+%d.%m %H:%M' 2>/dev/null || true)
+  fi
+  if [ -f /tmp/nfqws-diagnosis.txt ] && [ ! -L /tmp/nfqws-diagnosis.txt ]; then
+    checked=$(date -r /tmp/nfqws-diagnosis.txt '+%d.%m %H:%M' 2>/dev/null || true)
+  fi
+  printf ' %s %s | %s %s\n' "$sync_label" "${sync:-$none}" "$check_label" "${checked:-$none}"
+  if [ -s "$CACHE_DIR/z2-next/version" ]; then
+    tag=$(head -c 32 "$CACHE_DIR/z2-next/version" | grep -E '^v[0-9]+(\.[0-9]+){2,3}$' | head -1)
+    [ -z "$tag" ] || printf ' %s↓ zapret2 %s  ·  25 → 5%s\n' "$CYAN" "$tag" "$NC"
+  fi
+  if [ "$UI_LANG" = en ]; then printf '%s ── R refresh · I packages ──%s\n' "$DIM" "$NC"
+  else printf '%s ── R обновить · I компоненты ──%s\n' "$DIM" "$NC"; fi
+}
+
+dashboard_n2_running() {
+  local pid exe
+  for pid in $(pidof nfqws2 2>/dev/null); do
+    exe=$(readlink "/proc/$pid/exe" 2>/dev/null) || continue
+    case "$exe" in /opt/zapret2/*) continue ;; */nfqws2) return 0 ;; esac
+  done
+  return 1
+}
+
 draw_menu() {
-  [ -t 1 ] && printf '\033[2J\033[3J\033[H'
-  printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
-  printf '%s\n' "${BOLD}  NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}${NC}  ${DIM}| ${OWRT_MODEL} | ${ARCH:-?} (${PKG_MGR:-?})${NC}"
-  printf '%s\n' "${BOLD}${CYAN}════════════════════════════════════════════════════════════${NC}"
-
-  if (pkg_is_installed "nfqws-keenetic" || pkg_is_installed "nfqws2-keenetic") && ! check_nfqueue_kmods; then
-    printf '%s\n' "${RED}${BOLD}[!] Не найден модуль ядра NFQUEUE (kmod-nfnetlink-queue / kmod-nft-queue)${NC}"
-  fi
-  if flow_offload_enabled && ! flow_offload_fix_applied; then
-    printf '%s\n' "${RED}${BOLD}[!] Включён Flow Offloading — примените FIX в [S -> 5] для корректной работы nfqws${NC}"
-  elif flow_offload_fix_applied; then
-    printf '%s\n' "${GREEN}[+] Flow Offloading FIX: включён${NC}"
-  fi
-
-  show_installed
+  [ -t 1 ] && printf '\033[2J\033[H'
+  dashboard
   if [ "$UI_LANG" = en ]; then
     menu_columns <<'END_MENU'
   1) Install nfqws / nfqws2
@@ -8502,6 +8574,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   23, 77             Смена языка интерфейса (RU / EN)
   24, 88             Удаление пакетов
   25, 99             Очистить кэш / обновить скрипт
+  R, status      Состояние роутера
+  I, info        Установленные компоненты
   -h, help       Эта справка
 EOF
 }
@@ -8526,6 +8600,8 @@ dispatch_choice() {
     15|tgws|tg)          run_tgws ;;
     16|dpi|dpi-detector) run_dpi_detector ;;
     17|awg)              run_awg_install ;;
+    r|R|status) dashboard ;;
+    i|I|info) show_installed; return 0 ;;
     18|check) check_current ;;
     19|report) [ -f /tmp/nfqws-diagnosis.txt ] && [ ! -L /tmp/nfqws-diagnosis.txt ] && cat /tmp/nfqws-diagnosis.txt || warn "Нет отчёта. Запустите пункт 18." ;;
     20|hdp|doh-proxy)       menu_doh_proxy ;;
@@ -8557,6 +8633,7 @@ while :; do
   read_menu "${LBL_PROMPT}" || break
   [ -z "$CHOICE" ] && CHOICE="00"
   main_choice="$CHOICE"
+  case "$main_choice" in r|R) continue ;; esac
   dispatch_choice "$main_choice"
   rc=$?
   [ "$rc" -eq 2 ] && break

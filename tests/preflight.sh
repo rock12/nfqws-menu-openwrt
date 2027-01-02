@@ -34,7 +34,7 @@ if strategy_check 2 "$d/bad" 2 >/dev/null; then exit 1; fi
 echo 'PASS preflight, cancellation, incompatible engines'
 BOLD='' CYAN='' NC='' DIM='' SCRIPT_VERSION=test OWRT_MODEL=test ARCH=test
 pkg_is_installed() { return 1; }
-show_installed() { :; }
+dashboard() { :; }
 for UI_LANG in ru en; do
   draw_menu | awk '/^ *[0-9]+\)/ {if ($1+0 != (++n % 26)) exit 1} END {if(n!=26) exit 1}'
 done
