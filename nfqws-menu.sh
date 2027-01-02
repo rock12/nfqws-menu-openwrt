@@ -3911,10 +3911,14 @@ _gf_toggle_zapret2() {
   local fake_dir="/opt/zapret2/files/fake" list_dir="/opt/zapret2/ipset" b_tls b_quic gf_ipset
   mkdir -p "$fake_dir" "$list_dir" "${MENU_DIR}"
   b_tls="${fake_dir}/tls_clienthello_4pda_to.bin"
-  b_quic="${fake_dir}/quic_initial_4pda_to.bin"
+  b_quic="${fake_dir}/ACTIVE_GAME_UDP.bin"
   [ -s "$b_tls" ] || download_file "${FLOWSEAL_RAW}/bin/tls_clienthello_4pda_to.bin" "$b_tls" 2>/dev/null || download_file "${RAW_BASE}/strategies/blobs/tls_clienthello_4pda_to.bin" "$b_tls" 2>/dev/null || true
-  [ -s "$b_quic" ] || download_file "${FLOWSEAL_RAW}/bin/quic_initial_4pda_to.bin" "$b_quic" 2>/dev/null || download_file "${RAW_BASE}/strategies/blobs/quic_initial_4pda_to.bin" "$b_quic" 2>/dev/null || true
-  [ -s "$b_tls" ] && [ -s "$b_quic" ] || { error "Не удалось загрузить blobs для Game Filter (4pda)."; return 1; }
+  [ -s "$b_quic" ] || download_file "${FLOWSEAL_RAW}/bin/ACTIVE_GAME_UDP.bin" "$b_quic" 2>/dev/null || true
+  if [ ! -s "$b_quic" ]; then
+    b_quic="${fake_dir}/quic_initial_4pda_to.bin"
+    [ -s "$b_quic" ] || download_file "${FLOWSEAL_RAW}/bin/quic_initial_4pda_to.bin" "$b_quic" 2>/dev/null || download_file "${RAW_BASE}/strategies/blobs/quic_initial_4pda_to.bin" "$b_quic" 2>/dev/null || true
+  fi
+  [ -s "$b_tls" ] && [ -s "$b_quic" ] || { error "Не удалось загрузить blobs для Game Filter."; return 1; }
 
   if [ -s "${list_dir}/cust4.txt" ]; then
     gf_ipset="--ipset=${list_dir}/cust4.txt"
@@ -3992,10 +3996,14 @@ menu_gamefilter() {
           _trim_trailing_blank_lines "$conf"
           [ -s "$conf" ] && printf '\n' >> "$conf"
           if [ "$engine" = "nfqws2" ]; then
-            cat >> "$conf" <<'EOF'
+            mkdir -p /etc/nfqws2/blobs
+            [ -s /etc/nfqws2/blobs/ACTIVE_GAME_UDP.bin ] || download_file "${FLOWSEAL_RAW}/bin/ACTIVE_GAME_UDP.bin" /etc/nfqws2/blobs/ACTIVE_GAME_UDP.bin 2>/dev/null || true
+            local n2_gf_udp_blob="ACTIVE_GAME_UDP.bin"
+            [ -s /etc/nfqws2/blobs/ACTIVE_GAME_UDP.bin ] || n2_gf_udp_blob="quic_initial_4pda_to.bin"
+            cat >> "$conf" <<EOF
 # BEGIN nfqws-menu GameFilter
-NFQWS_BASE_ARGS="${NFQWS_BASE_ARGS} --blob=gf_tls:@/etc/nfqws2/blobs/tls_clienthello_4pda_to.bin --blob=gf_game:@/etc/nfqws2/blobs/quic_initial_4pda_to.bin"
-NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+NFQWS_BASE_ARGS="\${NFQWS_BASE_ARGS} --blob=gf_tls:@/etc/nfqws2/blobs/tls_clienthello_4pda_to.bin --blob=gf_game:@/etc/nfqws2/blobs/${n2_gf_udp_blob}"
+NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --name=GameFilter_TCP
 --filter-tcp=1024-2052,2054-2082,2084-2086,2088-2095,2097-8442,8444-65535
@@ -4024,9 +4032,13 @@ EOF
               continue
             fi
           else
-            cat >> "$conf" <<'EOF'
+            mkdir -p /etc/nfqws/blobs
+            [ -s /etc/nfqws/blobs/ACTIVE_GAME_UDP.bin ] || download_file "${FLOWSEAL_RAW}/bin/ACTIVE_GAME_UDP.bin" /etc/nfqws/blobs/ACTIVE_GAME_UDP.bin 2>/dev/null || true
+            local n1_gf_udp_blob="ACTIVE_GAME_UDP.bin"
+            [ -s /etc/nfqws/blobs/ACTIVE_GAME_UDP.bin ] || n1_gf_udp_blob="quic_initial_4pda_to.bin"
+            cat >> "$conf" <<EOF
 # BEGIN nfqws-menu GameFilter
-NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
+NFQWS_ARGS_CUSTOM="\${NFQWS_ARGS_CUSTOM}
 --new
 --filter-tcp=1024-2052,2054-2082,2084-2086,2088-2095,2097-8442,8444-65535
 --ipset=/etc/nfqws/lists/ipset.list
@@ -4041,7 +4053,7 @@ NFQWS_ARGS_CUSTOM="${NFQWS_ARGS_CUSTOM}
 --ipset-exclude=/etc/nfqws/lists/ipset_exclude.list
 --dpi-desync=fake
 --dpi-desync-repeats=12
---dpi-desync-fake-quic=/etc/nfqws/blobs/quic_initial_4pda_to.bin"
+--dpi-desync-fake-quic=/etc/nfqws/blobs/${n1_gf_udp_blob}"
 TCP_PORTS=80,443,1024:65535
 UDP_PORTS=443,1024:65535
 # END nfqws-menu GameFilter
