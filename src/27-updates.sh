@@ -216,6 +216,7 @@ sync_upstreams() (
   local lock=/tmp/nfqws-upstream.lock rc=0
   mkdir "$lock" 2>/dev/null || { warn "Синхронизация уже запущена."; exit 1; }
   trap 'rmdir "$lock" 2>/dev/null || true' EXIT
+  [ ! -d /tmp/nfqws-restore.lock ] || { error "Выполняется восстановление."; exit 1; }
   trap 'exit 1' INT TERM HUP
   [ "$(overlay_free_kb)" -ge 2048 ] || { error "Недостаточно места в overlay."; exit 1; }
   sync_catalog && info "Каталог NFQWS и кэш стратегий обновлены." || { error "Ошибка синхронизации NFQWS."; rc=1; }

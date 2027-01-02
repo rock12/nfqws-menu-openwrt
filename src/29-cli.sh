@@ -70,6 +70,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   I, info        Установленные компоненты
   network        Замер сети через openwrt.org
   history        История замеров сети
+  backup         Создать копию данных приложений
+  backups        Менеджер резервных копий
   -h, help       Эта справка
 EOF
 }
@@ -91,6 +93,8 @@ dispatch_choice() {
     12|hosts)            menu_hosts ;;
     network) net_run ;;
     history) net_history ;;
+    backup) menu_backup_all ;;
+    backups) menu_backups ;;
     13|diag|test)        menu_diag ;;
     14|warpscout|warp)   run_warpscout ;;
     15|tgws|tg)          run_tgws ;;

@@ -19,6 +19,8 @@ jobs:
           busybox ash -n nfqws-menu.sh
           busybox ash tests/check.sh
           bash tests/check.sh
+          busybox ash tests/backups.sh
+          bash tests/backups.sh
           busybox ash tests/network.sh
           bash tests/network.sh
           busybox ash tests/dashboard.sh

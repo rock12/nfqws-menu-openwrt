@@ -37,78 +37,6 @@ toggle_flow_offload_fix() {
   fi
 }
 
-menu_backup_all() {
-  check_free_space_kb 2048 || return 1
-  local bak_file bak_tmp items="" d old i=0
-  bak_tmp=$(mktemp "$MENU_DIR/backup-$(date +%Y%m%d-%H%M%S)-XXXXXX") || return 1
-  bak_file="$bak_tmp.tar.gz"
-  for d in /etc/nfqws /etc/nfqws2 /etc/warpscout /etc/tg-ws-proxy /etc/hosts /etc/nfqws-menu/lang /etc/config/zapret2 /opt/zapret2/ipset; do
-    [ -e "$d" ] && items="$items ${d#/}"
-  done
-  if [ -z "$items" ]; then
-    rm -f "$bak_tmp"
-    warn "Нет данных для резервного копирования."
-    return 1
-  fi
-  # shellcheck disable=SC2086
-  if (umask 077; cd / || exit 1
-      if tar --help 2>&1 | grep -q -- '--exclude'; then
-        tar --exclude='*.bak.*' -czf "$bak_tmp" $items
-      else
-        tar -czf "$bak_tmp" $items
-      fi) && validate_archive "$bak_tmp" && mv -f "$bak_tmp" "$bak_file"; then
-    info "Бэкап создан: ${bak_file} ($(du -h "$bak_file" 2>/dev/null | awk '{print $1}'))"
-    for old in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
-      i=$((i + 1))
-      [ "$i" -gt 3 ] && rm -f "$old" 2>/dev/null || true
-    done
-  else
-    rm -f "$bak_tmp" 2>/dev/null || true
-    error "Ошибка создания бэкапа."
-    return 1
-  fi
-}
-
-validate_archive() {
-  local names="$MENU_TMPDIR/restore.names"
-  tar -tzf "$1" > "$names" && [ -s "$names" ] &&
-  awk '/(^|\/)\.\.?(\/|$)/ {exit 1}
-       /^(etc\/(nfqws2?|warpscout|tg-ws-proxy)|opt\/zapret2\/ipset)(\/|$)/ {next}
-       /^etc\/(hosts|nfqws-menu\/lang|config\/zapret2)$/ {next}
-       {exit 1}' "$names" || return 1
-  tar -tvzf "$1" > "$names" && awk '!/^[-d]/ {exit 1}' "$names"
-}
-
-menu_restore_all() {
-  local baks="" i=0 f map=""
-  for f in $(ls -1t "${MENU_DIR}"/backup-*.tar.gz 2>/dev/null); do
-    i=$((i + 1))
-    map="${map}${i}|${f}
-"
-    printf "  %2d) %s (%s)\n" "$i" "$(basename "$f")" "$(du -h "$f" 2>/dev/null | awk '{print $1}')"
-  done
-  [ "$i" -eq 0 ] && { warn "Архивы бэкапов в ${MENU_DIR} не найдены."; return 1; }
-  echo "   0) ${LBL_BACK}"
-  read_menu "Номер архива [0]: " || return 0
-  [ "${CHOICE:-0}" = "0" ] || [ "${CHOICE:-0}" = "00" ] && return 0
-  local picked
-  picked=$(printf '%s' "$map" | awk -F'|' -v n="$CHOICE" '$1 == n {print $2; exit}')
-  [ -z "$picked" ] || [ ! -f "$picked" ] && { warn "Неверный выбор."; return 1; }
-  confirm_no "Восстановить конфиги из $(basename "$picked") поверх текущих?" || return 0
-  local archive="$MENU_TMPDIR/restore.tar.gz" s running=""
-  cp "$picked" "$archive" && validate_archive "$archive" || { error "Неподдерживаемый или повреждённый архив."; return 1; }
-  menu_backup_all || return 1
-  for s in nfqws-keenetic nfqws2-keenetic zapret2 dnsmasq; do
-    if [ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" running >/dev/null 2>&1; then running="$running $s"; fi
-  done
-  if tar -xzf "$archive" -C /; then
-    for s in $running; do service_restart "/etc/init.d/$s" || return 1; done
-    info "Файлы восстановлены. Проверьте службы без поддержки running."
-  else
-    error "Ошибка распаковки архива."
-    return 1
-  fi
-}
 
 menu_clear_logs() {
   local sz
@@ -300,6 +228,7 @@ menu_service() {
     echo "  8) Очистить логи в RAM (/var/log/nfqws*.log)"
     echo "  9) Смена зеркал репозиториев OpenWrt"
     echo " 10) Зеркала GitHub (резерв на случай блокировки)"
+    echo " 11) Менеджер резервных копий"
     echo "  0) ${LBL_BACK}"
     read_menu "${LBL_PROMPT}" || return 0
     case "$CHOICE" in
@@ -346,6 +275,7 @@ menu_service() {
       8) menu_clear_logs; pause ;;
       9) menu_openwrt_mirrors ;;
       10) menu_github_mirrors ;;
+      11) menu_backups ;;
       0|00|"") return 0 ;;
       *) warn "Неверный выбор."; pause ;;
     esac
