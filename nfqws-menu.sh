@@ -1585,14 +1585,15 @@ checked_z2() {
 }
 
 check_current() {
-  local v file found=0 status=0
+  local v file found=0 status=0 init
   for v in 1 2; do
     file=$(nfqws_conf_path "$v")
-    [ -f "$file" ] || continue
+    init=$(nfqws_init_path "$v")
+    [ -f "$file" ] && [ -x "$init" ] || continue
     found=1
     strategy_check "$v" "$file" 2 || status=1
   done
-  if [ -f /etc/config/zapret2 ]; then
+  if [ -f /etc/config/zapret2 ] && zapret2_is_installed; then
     found=1
     z2_candidate "$(uci -q get zapret2.config.NFQWS2_OPT)" "$(uci -q get zapret2.config.NFQWS2_PORTS_TCP)" "$(uci -q get zapret2.config.NFQWS2_PORTS_UDP)" 2 || status=1
   fi
