@@ -68,6 +68,8 @@ NFQWS-MENU (OpenWrt) v${SCRIPT_VERSION}
   25, 99             Очистить кэш / обновить скрипт
   R, status      Состояние роутера
   I, info        Установленные компоненты
+  network        Замер сети через openwrt.org
+  history        История замеров сети
   -h, help       Эта справка
 EOF
 }
@@ -87,6 +89,8 @@ dispatch_choice() {
     10|doh)              menu_doh_bypass ;;
     11|blob)             menu_blobs ;;
     12|hosts)            menu_hosts ;;
+    network) net_run ;;
+    history) net_history ;;
     13|diag|test)        menu_diag ;;
     14|warpscout|warp)   run_warpscout ;;
     15|tgws|tg)          run_tgws ;;

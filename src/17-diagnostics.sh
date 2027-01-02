@@ -4,7 +4,7 @@
 # ---------------------------------------------------------------------------
 _http_code_ok() {
   case "$1" in
-    2[0-9][0-9]|3[0-9][0-9]|400|404) return 0 ;;
+    2[0-9][0-9]|3[0-9][0-9]) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -142,14 +142,20 @@ EOF
 
 _diag_check_one_url() {
   local label="$1" url="$2" ok_file="$3" detail_file="$4" verbose="$5" ok=0 cpid=""
+  local status_file rc=0 code reason=""
   if command -v curl >/dev/null 2>&1; then
+    status_file=$(mktemp "$MENU_TMPDIR/http.XXXXXX") || return 1
     trap '[ -n "$cpid" ] && kill "$cpid" 2>/dev/null || true; exit 143' TERM INT HUP
     curl -sL --connect-timeout 4 --max-time 6 --speed-time 3 --speed-limit 1 \
        --range 0-65535 -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) curl/8.0" \
-       -o /dev/null "$url" >/dev/null 2>&1 &
+       -o /dev/null -w '%{http_code}' "$url" > "$status_file" 2>/dev/null &
     cpid=$!
-    wait "$cpid" && ok=1
+    wait "$cpid" || rc=$?
     trap - TERM INT HUP
+    code=$(cat "$status_file")
+    rm -f "$status_file"
+    if [ "$rc" = 0 ] && _http_code_ok "$code"; then ok=1
+    else reason=" ($(net_reason "$rc" "$code"))"; fi
   else
     _http_get_stdout "$url" >/dev/null 2>&1 && ok=1
   fi
@@ -158,8 +164,8 @@ _diag_check_one_url() {
     printf 'OK|%s\n' "$label" >> "$detail_file"
     [ "$verbose" -eq 1 ] && printf '  %s[ OK ]%s %s\n' "$GREEN" "$NC" "$label"
   else
-    printf 'FAIL|%s\n' "$label" >> "$detail_file"
-    [ "$verbose" -eq 1 ] && printf '  %s[FAIL]%s %s\n' "$RED" "$NC" "$label"
+    printf 'FAIL|%s%s\n' "$label" "$reason" >> "$detail_file"
+    [ "$verbose" -eq 1 ] && printf '  %s[FAIL]%s %s%s\n' "$RED" "$NC" "$label" "$reason"
   fi
 }
 

@@ -15,6 +15,7 @@
 15-hosts.sh
 16-game.sh
 17-diagnostics.sh
+17-network.sh
 18-youtube.sh
 19-warp.sh
 20-youtube-menu.sh
