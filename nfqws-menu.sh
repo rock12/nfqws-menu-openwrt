@@ -9440,25 +9440,31 @@ menu_columns() {
   if [ -t 1 ]; then width=$menu_screen_width; fi
   if [ "$width" -ge 64 ]; then
     items=$(cat)
-    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" -v color="$CYAN" -v reset="$NC" '
+    if formatted=$(printf '%s\n' "$items" | LC_ALL=C awk -v width="$width" -v color="${DIM}${CYAN}" -v numc="$CYAN" -v reset="$NC" '
       BEGIN {
         gap=int(width/2)-1
         for(i=0;i<width-1;i++) rule=rule (i==gap ? "+" : "-")
         print color rule reset
       }
+      function fmt_item(s) {
+        if (numc != "" && match(s, /^[[:space:]]*[0-9]+\)/)) {
+          return numc substr(s, 1, RLENGTH) reset substr(s, RLENGTH+1)
+        }
+        return s
+      }
       NR<=13 {left[NR]=$0; next}
       {s=left[NR-13]; w=s; gsub(/[\200-\277]/,"",w)
        for(i=length(w);i<gap;i++) s=s " "
-       print s color "|" reset $0}
+       print fmt_item(s) color "|" reset fmt_item($0)}
       END {if(NR!=26) exit 1; print color rule reset}' 2>/dev/null) && [ -n "$formatted" ]; then
       printf '%s\n' "$formatted"
     else
       printf '%s\n' "$items"
     fi
   else
-    printf '%s------------------------------%s\n' "$CYAN" "$NC"
+    printf '%s------------------------------%s\n' "${DIM}${CYAN}" "$NC"
     cat
-    printf '%s------------------------------%s\n' "$CYAN" "$NC"
+    printf '%s------------------------------%s\n' "${DIM}${CYAN}" "$NC"
   fi
 }
 
@@ -9479,8 +9485,8 @@ dashboard_resources() {
   if command -v nft >/dev/null 2>&1; then
     nft list table inet fw4 >/dev/null 2>&1 && fw=+ || fw=-
   fi
-  printf ' RAM %s MiB  |  %s %s MiB\n' "$mem" "$space_label" "$disk"
-  printf ' NFQUEUE %s  |  IPv6 %s  |  fw4 %s\n' "$queues" "$ipv6" "$fw"
+  printf ' %sRAM%s %s MiB  %s|%s  %s%s%s %s MiB\n' "$DIM" "$NC" "$mem" "$DIM" "$NC" "$DIM" "$space_label" "$NC" "$disk"
+  _dash_net_line=" ${DIM}NFQUEUE${NC} ${queues}  ${DIM}|${NC}  ${DIM}IPv6${NC} $([ "$ipv6" = + ] && printf '%s+%s' "$GREEN" "$NC" || printf '%s-%s' "$DIM" "$NC")  ${DIM}|${NC}  ${DIM}fw4${NC} $([ "$fw" = + ] && printf '%s+%s' "$GREEN" "$NC" || printf '%s-%s' "$RED" "$NC")"
 }
 
 dashboard_engine() {
@@ -9488,13 +9494,13 @@ dashboard_engine() {
   shift 2
   version=$(pkg_version "$pkg" 2>/dev/null || true)
   if "$@"; then state="$GREEN$up_label$NC"; fi
-  printf ' %s %s  %s\n' "$title" "${version:-?}" "$state"
+  printf ' %s%s%s %s  %s\n' "$BOLD" "$title" "$NC" "${version:-?}" "$state"
 }
 
 dashboard() {
   local up_label="работает" down_label="остановлен" space_label="свободно"
   local sync_label="Синхр." none="нет данных" absent="Нет движков · 1 / 2"
-  local sync="" tag="" engine=0 off="?" dns="-" checked="" check_label="Тест"
+  local sync="" tag="" engine=0 off="?" dns="-" checked="" check_label="Тест" _dash_net_line=""
   if [ "$UI_LANG" = en ]; then
     up_label=running; down_label=stopped; space_label=free
     sync_label=Sync; none="no data"; absent="No engine · 1 / 2"; check_label=Check
@@ -9502,12 +9508,15 @@ dashboard() {
   local title=" NFQWS-MENU ${SCRIPT_VERSION%-openwrt}" device="$OWRT_MODEL | $ARCH · $PKG_MGR"
   local release
   release=$(printf '%s\n' "$OWRT_RELEASE" | cut -d' ' -f1,2)
-  printf '%s%s%s | %s' "$BOLD$CYAN" "$title" "$NC" "$release"
+  printf '%s%s%s %s|%s %s' "$BOLD$CYAN" "$title" "$NC" "$DIM" "$NC" "$release"
   if [ $((${#title}+${#release}+${#device}+6)) -lt "${menu_screen_width:-0}" ]; then
-    printf ' | %s\n' "$device"
+    printf ' %s|%s %s\n' "$DIM" "$NC" "$device"
   else
-    printf '\n %s\n' "$device"
+    printf '\n %s%s%s\n' "$DIM" "$device" "$NC"
   fi
+  local _sep_w=$(( ${menu_screen_width:-80} - 2 ))
+  [ "$_sep_w" -lt 30 ] && _sep_w=30
+  printf ' %s%.*s%s\n' "${DIM}${CYAN}" "$_sep_w" "------------------------------------------------------------------------------------------------" "$NC"
   if zapret2_is_installed; then
     dashboard_engine zapret2 zapret2 zapret2_running
     engine=1
@@ -9523,10 +9532,13 @@ dashboard() {
   [ "$engine" = 1 ] || printf ' %s\n' "$absent"
   dashboard_resources
   pidof https-dns-proxy >/dev/null 2>&1 && dns=+
-  if flow_offload_fix_applied; then off=FIX
-  elif flow_offload_enabled; then off="$YELLOW! 21 → 5$NC"
-  else off=OFF; fi
-  printf ' DoH %s  |  Flow Offload %s\n' "$dns" "$off"
+  if flow_offload_fix_applied; then off="${GREEN}FIX${NC}"
+  elif flow_offload_enabled; then off="${YELLOW}! 21 → 5${NC}"
+  else off="${DIM}OFF${NC}"; fi
+  printf '%s  %s|%s  %sDoH%s %s  %s|%s  %sFlow Offload%s %s\n' \
+    "$_dash_net_line" "$DIM" "$NC" "$DIM" "$NC" \
+    "$([ "$dns" = + ] && printf '%s+%s' "$GREEN" "$NC" || printf '%s-%s' "$DIM" "$NC")" \
+    "$DIM" "$NC" "$DIM" "$NC" "$off"
   if [ "$engine" = 1 ] && ! check_nfqueue_kmods; then
     printf ' %s[!] kmod-nfnetlink-queue / kmod-nft-queue%s\n' "$YELLOW" "$NC"
   fi
@@ -9536,13 +9548,13 @@ dashboard() {
   if [ -f /tmp/nfqws-diagnosis.txt ] && [ ! -L /tmp/nfqws-diagnosis.txt ]; then
     checked=$(date -r /tmp/nfqws-diagnosis.txt '+%d.%m %H:%M' 2>/dev/null || true)
   fi
-  printf ' %s %s | %s %s\n' "$sync_label" "${sync:-$none}" "$check_label" "${checked:-$none}"
+  printf ' %s%s%s %s %s|%s %s%s%s %s\n' "$DIM" "$sync_label" "$NC" "${sync:-$none}" "$DIM" "$NC" "$DIM" "$check_label" "$NC" "${checked:-$none}"
   if [ -s "$CACHE_DIR/z2-next/version" ]; then
     tag=$(head -c 32 "$CACHE_DIR/z2-next/version" | grep -E '^v[0-9]+(\.[0-9]+){2,3}$' | head -1)
     [ -z "$tag" ] || printf ' %s↓ zapret2 %s  ·  25 → 5%s\n' "$CYAN" "$tag" "$NC"
   fi
-  if [ "$UI_LANG" = en ]; then printf '%s R refresh · I packages · D doctor%s\n' "$DIM" "$NC"
-  else printf '%s R обновить · I компоненты · D доктор%s\n' "$DIM" "$NC"; fi
+  if [ "$UI_LANG" = en ]; then printf ' %sR%s %srefresh · %sI%s %spackages · %sD%s %sdoctor%s\n' "$CYAN" "$NC" "$DIM" "$CYAN" "$NC" "$DIM" "$CYAN" "$NC" "$DIM" "$NC"
+  else printf ' %sR%s %sобновить · %sI%s %sкомпоненты · %sD%s %sдоктор%s\n' "$CYAN" "$NC" "$DIM" "$CYAN" "$NC" "$DIM" "$CYAN" "$NC" "$DIM" "$NC"; fi
 }
 
 dashboard_n2_running() {
